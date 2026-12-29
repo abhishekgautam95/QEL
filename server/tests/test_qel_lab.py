@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main as server_main
+from app.crypto import compute_merkle_root, generate_merkle_proof, verify_merkle_proof
+from app.db import LabDB
+from app.engine import LabError, QELLabEngine
+from app.quantum import (
+    distance_to_depolarizing_p,
+    haversine_km,
+    prepare_entangled_state,
+    run_chsh_experiment,
+    simulate_bb84,
+)
+
+
+def test_statevector_bell_and_separable_limits() -> None:
+    sep = prepare_entangled_state(0.0)
+    assert math.isclose(sep.prob_00, 1.0, abs_tol=1e-6)
+    assert math.isclose(sep.concurrence, 0.0, abs_tol=1e-6)
+    assert math.isclose(sep.chsh_s, 2.0, abs_tol=1e-4)
+    assert sep.bell_violated is False
+
+    bell = prepare_entangled_state(90.0)
+    assert math.isclose(bell.prob_00, 0.5, abs_tol=1e-6)
+    assert math.isclose(bell.prob_11, 0.5, abs_tol=1e-6)
+    assert math.isclose(bell.concurrence, 1.0, abs_tol=1e-4)
+    assert math.isclose(bell.chsh_s, 2.0 * math.sqrt(2.0), abs_tol=1e-3)
+    assert bell.bell_violated is True
+
+
+def test_bb84_detects_eavesdropper_in_high_sample() -> None:
+    clean = simulate_bb84(num_qubits=64, eve_present=False)
+    assert clean["qber"] == 0.0
+    assert clean["status"] == "secure"
+    assert clean["key_fingerprint"] is not None
+
+    # Average QBER over multiple trials with Eve should clearly exceed 11%
+    qbers = [simulate_bb84(num_qubits=64, eve_present=True, eve_intercept_rate=1.0)["qber"] for _ in range(12)]
+    avg_qber = sum(qbers) / len(qbers)
+    assert avg_qber > 0.15
+
+
+def test_merkle_tree_proof_and_tamper_resistance() -> None:
+    leaves = ["a" * 64, "b" * 64, "c" * 64]
+    root = compute_merkle_root(leaves)
+    for i, leaf in enumerate(leaves):
+        proof = generate_merkle_proof(leaves, i)
+        assert verify_merkle_proof(leaf, proof, root) is True
+        assert verify_merkle_proof("f" * 64, proof, root) is False
+
+
+@pytest.fixture()
+def lab(tmp_path: Path) -> QELLabEngine:
+    db = LabDB(tmp_path / "lab.db")
+    eng = QELLabEngine(db=db, pow_difficulty=2)
+    yield eng
+    db.close()
+
+
+def test_channel_lifecycle_merkle_proof_and_tamper_audit(lab: QELLabEngine) -> None:
+    ch, blk = lab.create_channel(
+        sender_id="delhi",
+        recipient_id="zurich",
+        amount=150.0,
+        theta_deg=60.0,
+        asset_id="genesis-key",
+        auto_mine=True,
+    )
+    assert blk is not None
+    assert blk.index == 2
+    assert blk.block_hash.startswith("00")
+    assert len(blk.transactions) == 2
+
+    proof = lab.get_merkle_proof(blk.transactions[0].id)
+    assert proof.verified is True
+    assert proof.merkle_root == blk.merkle_root
+
+    measured = lab.measure_channel(ch.channel_id, mode="force_00")
+    assert measured.state == "confirmed"
+    assert measured.measurement_outcome == "00"
+
+    snap = lab.snapshot()
+    nodes = {n.id: n for n in snap.nodes}
+    assert nodes["delhi"].balance == pytest.approx(850.0)
+    assert nodes["zurich"].balance == pytest.approx(1150.0)
+    asset = next(a for a in snap.assets if a.id == "genesis-key")
+    assert asset.owner_node_id == "zurich"
+    assert asset.status == "anchored"
+
+    assert lab.audit_chain().valid is True
+
+    tamper = lab.simulate_tamper(block_index=2)
+    assert tamper.detected is True
+    assert tamper.original_merkle_root != tamper.tampered_merkle_root
+    # Live DB stays valid after non-destructive tamper simulation
+    assert lab.audit_chain().valid is True
+
+
+def test_intercept_and_double_measure_guard(lab: QELLabEngine) -> None:
+    ch, _ = lab.create_channel("tokyo", "san-francisco", 50.0, theta_deg=90.0, asset_id="data-packet", auto_mine=False)
+    msg, intercepted = lab.intercept(channel_id=ch.channel_id)
+    assert "EVE DETECTED" in msg
+    assert intercepted is not None
+    assert intercepted.state == "intercepted"
+
+    with pytest.raises(LabError) as exc:
+        lab.measure_channel(ch.channel_id, mode="born")
+    assert exc.value.status_code == 409
+
+    asset = next(a for a in lab.snapshot().assets if a.id == "data-packet")
+    assert asset.owner_node_id == "tokyo"
+    assert asset.status == "anchored"
+
+
+def test_api_and_websocket_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "api.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2)
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+
+    try:
+        with TestClient(server_main.app) as client:
+            assert client.get("/api/health").status_code == 200
+            with client.websocket_connect("/ws") as ws:
+                assert ws.receive_json()["type"] == "snapshot"
+
+                bb84 = client.post(
+                    "/api/bb84",
+                    json={"sender_id": "delhi", "recipient_id": "zurich", "num_qubits": 32, "eve_present": False},
+                )
+                assert bb84.status_code == 201
+                assert bb84.json()["status"] == "secure"
+                assert ws.receive_json()["type"] == "bb84_completed"
+
+                ch = client.post(
+                    "/api/channels",
+                    json={
+                        "sender_id": "delhi",
+                        "recipient_id": "zurich",
+                        "amount": 30,
+                        "theta_deg": 90,
+                        "qkd_session_id": bb84.json()["session_id"],
+                        "auto_mine": True,
+                    },
+                )
+                assert ch.status_code == 201
+                channel_id = ch.json()["channel"]["channel_id"]
+                assert ws.receive_json()["type"] == "channel_created"
+
+                m = client.post("/api/channels/measure", json={"channel_id": channel_id, "mode": "force_00"})
+                assert m.status_code == 200
+                assert ws.receive_json()["type"] == "channel_measured"
+
+                audit = client.get("/api/chain/audit")
+                assert audit.status_code == 200
+                assert audit.json()["valid"] is True
+
+                reset = client.post("/api/reset")
+                assert reset.status_code == 200
+                assert reset.json()["metrics"]["chain_length"] == 1
+    finally:
+        test_db.close()
+
+
+def test_chsh_distance_noise_and_repeaters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dist_short = haversine_km(28.6139, 77.2090, 47.3769, 8.5417)  # Delhi - Zurich ~6150 km
+    dist_long = haversine_km(28.6139, 77.2090, 37.7749, -122.4194)  # Delhi - SF ~12350 km
+    assert 5500 < dist_short < 6800
+    assert 11500 < dist_long < 13000
+
+    p_direct = distance_to_depolarizing_p(dist_long, use_repeaters=False)
+    p_rep = distance_to_depolarizing_p(dist_long, use_repeaters=True)
+    assert p_rep < p_direct
+
+    chsh_ideal = run_chsh_experiment(theta_deg=90.0, shots_per_setting=2500, depolarizing_p=0.0)
+    assert math.isclose(chsh_ideal["s_theory"], 2.0 * math.sqrt(2.0), abs_tol=1e-3)
+    assert chsh_ideal["bell_violated"] is True
+    assert chsh_ideal["s_exp"] > 2.5
+
+    chsh_noisy = run_chsh_experiment(theta_deg=90.0, shots_per_setting=1000, depolarizing_p=0.45)
+    assert chsh_noisy["s_theory"] < 2.0
+    assert chsh_noisy["bell_violated"] is False
+
+    test_db = LabDB(tmp_path / "chsh_api.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2)
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+    try:
+        with TestClient(server_main.app) as client:
+            links = client.get("/api/network/links")
+            assert links.status_code == 200
+            assert len(links.json()) == 6  # C(4,2) hub pairs
+
+            run_direct = client.post(
+                "/api/chsh",
+                json={
+                    "sender_id": "delhi",
+                    "recipient_id": "san-francisco",
+                    "theta_deg": 90,
+                    "shots_per_setting": 500,
+                    "use_repeaters": False,
+                },
+            )
+            assert run_direct.status_code == 201
+            assert run_direct.json()["s_theory"] < 2.0
+
+            run_rep = client.post(
+                "/api/chsh",
+                json={
+                    "sender_id": "delhi",
+                    "recipient_id": "san-francisco",
+                    "theta_deg": 90,
+                    "shots_per_setting": 500,
+                    "use_repeaters": True,
+                },
+            )
+            assert run_rep.status_code == 201
+            assert run_rep.json()["s_theory"] > 2.0
+            assert run_rep.json()["depolarizing_p"] < run_direct.json()["depolarizing_p"]
+    finally:
+        test_db.close()
+
+
+def test_dynamic_hub_topology(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "topo.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2)
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+    try:
+        with TestClient(server_main.app) as client:
+            created = client.post(
+                "/api/nodes",
+                json={"city": "Singapore", "operator": "Mei", "lat": 1.3521, "lon": 103.8198, "role": "Subsea Hub"},
+            )
+            assert created.status_code == 201
+            assert created.json()["id"] == "singapore"
+
+            links = client.get("/api/network/links").json()
+            assert len(links) == 10  # C(5,2)
+
+            # Duplicate rejected
+            dup = client.post(
+                "/api/nodes",
+                json={"city": "Singapore", "operator": "Mei", "lat": 1.3521, "lon": 103.8198},
+            )
+            assert dup.status_code == 409
+
+            # Core hub protected
+            core_del = client.delete("/api/nodes/delhi")
+            assert core_del.status_code == 400
+
+            # Custom hub removable when unused
+            ok_del = client.delete("/api/nodes/singapore")
+            assert ok_del.status_code == 200
+            assert len(client.get("/api/network/links").json()) == 6
+    finally:
+        test_db.close()
