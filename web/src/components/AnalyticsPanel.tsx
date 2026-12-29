@@ -1,10 +1,11 @@
 import { FormEvent, useState } from 'react';
 import { BarChart3, Download, Globe2, Plus, Trash2 } from 'lucide-react';
-import { Bb84Session, ChshResult, HubNode, LabMetrics } from '../types';
+import { Bb84Session, ChshResult, HubNode, LabMetrics, TokenomicsSnapshot } from '../types';
 
 interface AnalyticsPanelProps {
   nodes: HubNode[];
   metrics: LabMetrics;
+  tokenomics: TokenomicsSnapshot;
   chshRuns: ChshResult[];
   bb84Sessions: Bb84Session[];
   busy: boolean;
@@ -31,6 +32,7 @@ const PRESET_HUBS = [
 export function AnalyticsPanel({
   nodes,
   metrics,
+  tokenomics,
   chshRuns,
   bb84Sessions,
   busy,
@@ -65,18 +67,36 @@ export function AnalyticsPanel({
     <div className="flex flex-col gap-3.5 h-full overflow-y-auto lab-scroll pr-1">
       {/* Channel outcome breakdown */}
       <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-1.5">
             <BarChart3 size={14} /> Collapse Distribution
           </h2>
-          <a
-            href="/api/export"
-            download="qel-lab-report.json"
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-mono text-sky-200 flex items-center gap-1 transition-colors"
-            title="Download full reproducible JSON lab report"
-          >
-            <Download size={11} /> Export JSON
-          </a>
+          <div className="flex items-center gap-1">
+            <a
+              href="/api/export"
+              download="qel-lab-report.json"
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9.5px] font-mono text-sky-200 flex items-center gap-1 transition-colors"
+              title="Download full reproducible JSON lab report"
+            >
+              <Download size={10} /> JSON
+            </a>
+            <a
+              href="/api/export/chsh.csv"
+              download="qel-chsh-runs.csv"
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9.5px] font-mono text-emerald-200 flex items-center gap-1 transition-colors"
+              title="Download CHSH experiment runs as CSV"
+            >
+              CHSH CSV
+            </a>
+            <a
+              href="/api/export/bb84.csv"
+              download="qel-bb84-sessions.csv"
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9.5px] font-mono text-cyan-200 flex items-center gap-1 transition-colors"
+              title="Download BB84 QKD sessions as CSV"
+            >
+              BB84 CSV
+            </a>
+          </div>
         </div>
 
         <div className="h-3 rounded-full bg-slate-950 border border-slate-800 overflow-hidden flex">
@@ -120,6 +140,56 @@ export function AnalyticsPanel({
             <div className="text-[8.5px] text-slate-400">Eve</div>
           </div>
         </div>
+      </div>
+
+      {/* The Chhaya Weave — Tokenomics & Supply Decay Curve */}
+      <div className="glass-panel rounded-xl p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-semibold">
+            Chhaya (CHY) Weave Tokenomics
+          </h2>
+          <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+            {tokenomics.utilization_pct.toFixed(2)}% of cap
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px] tabular-nums">
+          <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
+            <div className="text-[8.5px] text-slate-500">CIRCULATING</div>
+            <div className="text-cyan-200 font-bold">{tokenomics.circulating_chy.toFixed(0)}</div>
+          </div>
+          <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
+            <div className="text-[8.5px] text-slate-500">WOVEN REWARD</div>
+            <div className="text-emerald-300 font-bold">+{tokenomics.woven_rewards_chy.toFixed(1)}</div>
+          </div>
+          <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
+            <div className="text-[8.5px] text-slate-500">NEXT BLOCK</div>
+            <div className="text-amber-300 font-bold">{tokenomics.current_reward_chy.toFixed(2)}</div>
+          </div>
+        </div>
+        <svg viewBox="0 0 320 62" className="w-full h-auto block" role="img" aria-label="Chhaya weaving reward decay curve">
+          <line x1="0" y1="54" x2="320" y2="54" stroke="#334155" strokeWidth="1" />
+          {/* Decay curve R(s) = R0 * (1 - s/C) */}
+          <path
+            d="M 4 10 L 316 54"
+            fill="none"
+            stroke="#22d3ee"
+            strokeWidth="2"
+            strokeDasharray="4 2"
+            opacity="0.7"
+          />
+          <circle
+            cx={4 + (tokenomics.utilization_pct / 100) * 312}
+            cy={10 + (tokenomics.utilization_pct / 100) * 44}
+            r="4.5"
+            fill="#10b981"
+          />
+          <text x="6" y="8" fill="#94a3b8" fontSize="8" fontFamily="monospace">
+            {tokenomics.base_reward_chy} CHY/blk
+          </text>
+          <text x="314" y="50" textAnchor="end" fill="#64748b" fontSize="8" fontFamily="monospace">
+            Cap: {(tokenomics.supply_cap_chy / 1_000_000).toFixed(1)}M CHY
+          </text>
+        </svg>
       </div>
 
       {/* CHSH S History Chart */}

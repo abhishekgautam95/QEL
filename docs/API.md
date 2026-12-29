@@ -23,6 +23,12 @@ Returns the full `LabSnapshot` (`nodes`, `assets`, `channels`, `blocks`, `pendin
 ### `GET /api/export`
 Downloads a complete, timestamped JSON lab report (`qel-lab-report.json`, schema `qel-lab-report/v1`) including the chain integrity audit and full snapshot.
 
+### `GET /api/export/chsh.csv`
+Downloads empirical CHSH Bell-inequality experiment history as CSV (`qel-chsh-runs.csv`).
+
+### `GET /api/export/bb84.csv`
+Downloads BB84 QKD session history (including `final_secret_bits` and `qber`) as CSV (`qel-bb84-sessions.csv`).
+
 ### `POST /api/reset`
 Resets SQLite state back to genesis (4 core hubs, 3 anchored assets, empty Block #1) and broadcasts `reset` on `/ws`.
 

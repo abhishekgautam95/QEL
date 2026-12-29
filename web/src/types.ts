@@ -101,6 +101,7 @@ export interface Bb84Session {
   status: 'secure' | 'compromised';
   key_fingerprint: string | null;
   sifted_key_preview: string | null;
+  final_secret_bits: number;
   created_at: number;
   pulses: Bb84Pulse[];
 }
@@ -197,6 +198,15 @@ export interface LabMetrics {
   chain_valid: boolean;
 }
 
+export interface TokenomicsSnapshot {
+  supply_cap_chy: number;
+  circulating_chy: number;
+  woven_rewards_chy: number;
+  current_reward_chy: number;
+  base_reward_chy: number;
+  utilization_pct: number;
+}
+
 export interface LabSnapshot {
   nodes: HubNode[];
   assets: QuantumAsset[];
@@ -207,6 +217,7 @@ export interface LabSnapshot {
   chsh_runs: ChshResult[];
   covenants: QuantumCovenant[];
   links: LinkNoiseInfo[];
+  tokenomics: TokenomicsSnapshot;
   events: TelemetryEvent[];
   metrics: LabMetrics;
 }

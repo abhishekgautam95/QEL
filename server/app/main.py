@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import csv
 from datetime import datetime, timezone
+import io
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import load_config
@@ -92,6 +94,102 @@ def export_report() -> JSONResponse:
     return JSONResponse(
         content=payload,
         headers={"Content-Disposition": 'attachment; filename="qel-lab-report.json"'},
+    )
+
+
+@app.get("/api/export/chsh.csv")
+def export_chsh_csv() -> Response:
+    snap = engine.snapshot()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "run_id",
+            "sender_id",
+            "recipient_id",
+            "distance_km",
+            "use_repeaters",
+            "repeater_path",
+            "theta_deg",
+            "shots_per_setting",
+            "depolarizing_p",
+            "visibility",
+            "s_theory",
+            "s_exp",
+            "std_err",
+            "sigma_margin",
+            "bell_violated",
+        ]
+    )
+    for r in snap.chsh_runs:
+        writer.writerow(
+            [
+                r.run_id,
+                r.sender_id,
+                r.recipient_id,
+                r.distance_km,
+                r.use_repeaters,
+                "->".join(r.repeater_path),
+                r.theta_deg,
+                r.shots_per_setting,
+                r.depolarizing_p,
+                r.visibility,
+                r.s_theory,
+                r.s_exp,
+                r.std_err,
+                r.sigma_margin,
+                r.bell_violated,
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="qel-chsh-runs.csv"'},
+    )
+
+
+@app.get("/api/export/bb84.csv")
+def export_bb84_csv() -> Response:
+    snap = engine.snapshot()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "session_id",
+            "sender_id",
+            "recipient_id",
+            "num_qubits",
+            "eve_present",
+            "eve_intercept_rate",
+            "sifted_length",
+            "mismatches",
+            "qber",
+            "final_secret_bits",
+            "status",
+            "key_fingerprint",
+        ]
+    )
+    for s in snap.bb84_sessions:
+        writer.writerow(
+            [
+                s.session_id,
+                s.sender_id,
+                s.recipient_id,
+                s.num_qubits,
+                s.eve_present,
+                s.eve_intercept_rate,
+                s.sifted_length,
+                s.mismatches,
+                s.qber,
+                s.final_secret_bits,
+                s.status,
+                s.key_fingerprint or "",
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="qel-bb84-sessions.csv"'},
     )
 
 

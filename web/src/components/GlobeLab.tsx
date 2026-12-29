@@ -14,6 +14,7 @@ interface GlobeLabProps {
   nodes: HubNode[];
   assets: QuantumAsset[];
   channels: QuantumChannel[];
+  activeSwapPath?: string[];
   eveMode: boolean;
   selectedAssetId: string | null;
   pulseKey: { id: number; tone: 'quantum' | 'ok' | 'warn' | 'eve' } | null;
@@ -58,6 +59,7 @@ export function GlobeLab({
   nodes,
   assets,
   channels,
+  activeSwapPath = [],
   eveMode,
   selectedAssetId,
   pulseKey,
@@ -342,6 +344,25 @@ export function GlobeLab({
     photonRefs.current = [];
 
     const byId = new Map(nodes.map((n) => [n.id, n]));
+
+    // Draw glowing highlight arcs along active BSM repeater swap path
+    if (activeSwapPath.length >= 2) {
+      for (let i = 0; i < activeSwapPath.length - 1; i++) {
+        const s = byId.get(activeSwapPath[i]);
+        const r = byId.get(activeSwapPath[i + 1]);
+        if (!s || !r) continue;
+        const start = latLonToVec3(s.lat, s.lon, 1.03);
+        const end = latLonToVec3(r.lat, r.lon, 1.03);
+        const mid = start.clone().add(end).multiplyScalar(0.5).normalize().multiplyScalar(1.36);
+        const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+        const swapLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(curve.getPoints(48)),
+          new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
+        );
+        group.add(swapLine);
+      }
+    }
+
     channels.slice(0, 14).forEach((ch, idx) => {
       const s = byId.get(ch.sender_id);
       const r = byId.get(ch.recipient_id);
@@ -380,7 +401,7 @@ export function GlobeLab({
         });
       }
     });
-  }, [channels, nodes]);
+  }, [channels, nodes, activeSwapPath]);
 
   useEffect(() => {
     if (!pulseKey) return;

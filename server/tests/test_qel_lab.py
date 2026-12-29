@@ -40,6 +40,7 @@ def test_bb84_detects_eavesdropper_in_high_sample() -> None:
     assert clean["qber"] == 0.0
     assert clean["status"] == "secure"
     assert clean["key_fingerprint"] is not None
+    assert clean["final_secret_bits"] > 0
 
     # Average QBER over multiple trials with Eve should clearly exceed 11%
     qbers = [simulate_bb84(num_qubits=64, eve_present=True, eve_intercept_rate=1.0)["qber"] for _ in range(12)]
@@ -88,8 +89,10 @@ def test_channel_lifecycle_merkle_proof_and_tamper_audit(lab: QELLabEngine) -> N
 
     snap = lab.snapshot()
     nodes = {n.id: n for n in snap.nodes}
-    assert nodes["delhi"].balance == pytest.approx(850.0)
+    assert nodes["delhi"].balance == pytest.approx(850.0 + snap.tokenomics.woven_rewards_chy)
     assert nodes["zurich"].balance == pytest.approx(1150.0)
+    assert snap.tokenomics.woven_rewards_chy > 0
+    assert snap.tokenomics.current_reward_chy < snap.tokenomics.base_reward_chy
     asset = next(a for a in snap.assets if a.id == "genesis-key")
     assert asset.owner_node_id == "zurich"
     assert asset.status == "anchored"
@@ -289,6 +292,16 @@ def test_repeater_pathfinding_and_export_endpoint(tmp_path: Path, monkeypatch: p
             assert data["schema"] == "qel-lab-report/v1"
             assert data["audit"]["valid"] is True
             assert len(data["snapshot"]["nodes"]) == 4
+
+            chsh_csv = client.get("/api/export/chsh.csv")
+            assert chsh_csv.status_code == 200
+            assert "text/csv" in chsh_csv.headers["content-type"]
+            assert "s_exp" in chsh_csv.text
+
+            bb84_csv = client.get("/api/export/bb84.csv")
+            assert bb84_csv.status_code == 200
+            assert "text/csv" in bb84_csv.headers["content-type"]
+            assert "final_secret_bits" in bb84_csv.text
     finally:
         test_db.close()
 

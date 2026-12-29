@@ -143,6 +143,7 @@ class LabDB:
                 status TEXT NOT NULL,
                 key_fingerprint TEXT,
                 sifted_key_preview TEXT,
+                final_secret_bits INTEGER NOT NULL DEFAULT 0,
                 pulses_json TEXT NOT NULL,
                 created_at REAL NOT NULL
             );
@@ -257,7 +258,10 @@ class LabDB:
                 """,
                 (*SEED_COVENANT, now),
             )
-            self._conn.execute("INSERT INTO meta (key, value) VALUES ('seeded', '1')")
+            self._conn.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                [("seeded", "1"), ("woven_rewards_chy", "0.0")],
+            )
             self.log_event(
                 "quantum",
                 "genesis",

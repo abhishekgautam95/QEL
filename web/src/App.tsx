@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   CloudRain,
   Fingerprint,
   FlaskConical,
+  HelpCircle,
   KeyRound,
   Layers,
   Play,
@@ -26,6 +28,7 @@ import { EventFeed } from './components/EventFeed';
 import { GlobeLab } from './components/GlobeLab';
 import { LedgerPanel } from './components/LedgerPanel';
 import { QrcWalletModal } from './components/QrcWalletModal';
+import { WhitepaperModal } from './components/WhitepaperModal';
 import { ChainAuditResponse, LabSnapshot, MeasurementMode } from './types';
 
 type Tab = 'channels' | 'covenants' | 'chsh' | 'bb84' | 'ledger' | 'stats' | 'log';
@@ -36,6 +39,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('channels');
   const [eveMode, setEveMode] = useState(false);
   const [qrcOpen, setQrcOpen] = useState(false);
+  const [paperOpen, setPaperOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [qrcLocked, setQrcLocked] = useState(false);
   const [qrcSig, setQrcSig] = useState<string | null>(null);
   const [scenariosOpen, setScenariosOpen] = useState(false);
@@ -67,8 +72,11 @@ export default function App() {
       if (e.key === 'Escape') {
         setScenariosOpen(false);
         setQrcOpen(false);
+        setPaperOpen(false);
+        setHelpOpen(false);
         setSelectedAssetId(null);
-      } else if (e.key === '1') setTab('channels');
+      } else if (e.key === '?') setHelpOpen((v) => !v);
+      else if (e.key === '1') setTab('channels');
       else if (e.key === '2') setTab('covenants');
       else if (e.key === '3') setTab('chsh');
       else if (e.key === '4') setTab('bb84');
@@ -347,6 +355,14 @@ export default function App() {
           </div>
           <button
             type="button"
+            onClick={() => setPaperOpen(true)}
+            title="Open QEL Whitepaper Digest"
+            className="glass-pill px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-200 hover:border-cyan-400/50 hover:text-cyan-200 flex items-center gap-1.5 transition-colors"
+          >
+            <BookOpen size={12} /> <span className="hidden md:inline">Paper</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setQrcOpen(true)}
             title="Open QRC Bio-Synced Wallet (The Keystone)"
             className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-all ${
@@ -368,6 +384,15 @@ export default function App() {
             }`}
           >
             <ShieldAlert size={12} /> <span className="hidden sm:inline">{eveMode ? 'Eve ON' : 'Eve'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="glass-pill p-1.5 rounded-lg text-slate-300 hover:text-cyan-200 hover:border-cyan-400/40 transition-colors"
+            title="Keyboard shortcuts & quick guide (?)"
+            aria-label="Keyboard shortcuts"
+          >
+            <HelpCircle size={13} />
           </button>
           <button
             type="button"
@@ -397,6 +422,9 @@ export default function App() {
               nodes={snap.nodes}
               assets={snap.assets}
               channels={snap.channels}
+              activeSwapPath={
+                snap.chsh_runs.find((r) => r.use_repeaters && r.repeater_swaps > 0)?.repeater_path ?? []
+              }
               eveMode={eveMode}
               selectedAssetId={selectedAssetId}
               pulseKey={pulseKey}
@@ -585,6 +613,7 @@ export default function App() {
               <AnalyticsPanel
                 nodes={snap.nodes}
                 metrics={snap.metrics}
+                tokenomics={snap.tokenomics}
                 chshRuns={snap.chsh_runs}
                 bb84Sessions={snap.bb84_sessions}
                 busy={busy}
@@ -650,6 +679,48 @@ export default function App() {
           notify('QRC Wallet bio-synced locally. Transfers authorized.', 'ok');
         }}
       />
+      <WhitepaperModal open={paperOpen} onClose={() => setPaperOpen(false)} />
+
+      {helpOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-panel rounded-2xl w-full max-w-md border border-cyan-500/25 p-5 space-y-4 animate-panel">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <HelpCircle size={16} className="text-cyan-300" /> Keyboard Shortcuts & Quick Tour
+              </h2>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/5"
+                aria-label="Close shortcuts"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+              {[
+                ['1 – 7', 'Switch workbench tabs'],
+                ['E', 'Toggle Eve Mode'],
+                ['?', 'Toggle this help dialog'],
+                ['Esc', 'Close modals / deselect'],
+              ].map(([k, desc]) => (
+                <div
+                  key={k}
+                  className="rounded-lg bg-[#050810] border border-slate-800 px-2.5 py-2 flex items-center justify-between gap-2 col-span-2"
+                >
+                  <span className="text-slate-300">{desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-cyan-200 text-[10px]">
+                    {k}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10.5px] font-mono text-slate-400 leading-relaxed">
+              Tip: Click an anchored asset on the 3D globe (e.g. <strong>Genesis Key</strong>), then click another Weaver hub to route an entangled transfer — or toggle <strong>Eve</strong> first to simulate observer-effect interception.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

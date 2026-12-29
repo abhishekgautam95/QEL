@@ -108,6 +108,7 @@ class Bb84Session(BaseModel):
     status: Literal["secure", "compromised"]
     key_fingerprint: str | None = None
     sifted_key_preview: str | None = None
+    final_secret_bits: int = 0
     created_at: float
     pulses: list[Bb84Pulse]
 
@@ -212,6 +213,15 @@ class ResolveCovenantRequest(BaseModel):
     observed_rainfall_mm: float = Field(ge=0.0, le=5000.0)
 
 
+class TokenomicsSnapshot(BaseModel):
+    supply_cap_chy: float
+    circulating_chy: float
+    woven_rewards_chy: float
+    current_reward_chy: float
+    base_reward_chy: float
+    utilization_pct: float
+
+
 class LabMetrics(BaseModel):
     chain_length: int
     pow_difficulty: int
@@ -238,6 +248,7 @@ class LabSnapshot(BaseModel):
     chsh_runs: list[ChshResult]
     covenants: list[QuantumCovenant]
     links: list[LinkNoiseInfo]
+    tokenomics: TokenomicsSnapshot
     events: list[TelemetryEvent]
     metrics: LabMetrics
 

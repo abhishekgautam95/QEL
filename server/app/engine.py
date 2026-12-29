@@ -30,6 +30,7 @@ from .models import (
     StatevectorSnapshot,
     TamperSimulationResponse,
     TelemetryEvent,
+    TokenomicsSnapshot,
 )
 from .quantum import (
     distance_to_depolarizing_p,
@@ -47,6 +48,10 @@ class LabError(Exception):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+
+
+CHY_SUPPLY_CAP = 1_000_000.0
+CHY_BASE_WEAVE_REWARD = 50.0
 
 
 class QELLabEngine:
@@ -90,6 +95,7 @@ class QELLabEngine:
             status=row["status"],
             key_fingerprint=row["key_fingerprint"],
             sifted_key_preview=row["sifted_key_preview"],
+            final_secret_bits=int(row["final_secret_bits"]) if "final_secret_bits" in row.keys() else 0,
             created_at=row["created_at"],
             pulses=json.loads(row["pulses_json"]),
         )
@@ -260,10 +266,31 @@ class QELLabEngine:
                 (idx, ts, nonce, prev_hash, merkle_root, b_hash),
             )
             conn.execute("UPDATE txs SET block_index = ? WHERE block_index IS NULL", (idx,))
+
+            # Proof-of-Existence Chhaya (CHY) weaving reward with smooth supply-cap decay
+            circ_row = conn.execute("SELECT SUM(balance) AS total FROM nodes").fetchone()
+            circ = float(circ_row["total"] or 0.0)
+            remaining_ratio = max(0.0, 1.0 - circ / CHY_SUPPLY_CAP)
+            reward = round(CHY_BASE_WEAVE_REWARD * remaining_ratio, 4)
+            if reward > 0:
+                primary_row = next((r for r in pending if r["leg"] == "primary"), pending[0])
+                weaver_id = primary_row["sender_id"]
+                conn.execute(
+                    "UPDATE nodes SET balance = ROUND(balance + ?, 4) WHERE id = ?",
+                    (reward, weaver_id),
+                )
+                prev_rw_row = conn.execute("SELECT value FROM meta WHERE key = 'woven_rewards_chy'").fetchone()
+                prev_rw = float(prev_rw_row["value"]) if prev_rw_row else 0.0
+                conn.execute(
+                    "INSERT INTO meta (key, value) VALUES ('woven_rewards_chy', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(round(prev_rw + reward, 4)),),
+                )
+
             self.db.log_event(
                 "success",
                 "pow",
-                f"Mined Block #{idx} (nonce={nonce}, merkle={merkle_root[:10]}…, hash={b_hash[:10]}…, txs={len(pending)}).",
+                f"Wove Block #{idx} (nonce={nonce}, reward={reward:.2f} CHY, merkle={merkle_root[:10]}…, txs={len(pending)}).",
                 None,
                 ts,
             )
@@ -450,8 +477,8 @@ class QELLabEngine:
                     session_id, sender_id, recipient_id, num_qubits, eve_present,
                     eve_intercept_rate, eve_intercepts, sifted_length, mismatches,
                     qber, threshold, status, key_fingerprint, sifted_key_preview,
-                    pulses_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    final_secret_bits, pulses_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -468,6 +495,7 @@ class QELLabEngine:
                     result["status"],
                     result["key_fingerprint"],
                     result["sifted_key_preview"],
+                    result["final_secret_bits"],
                     json.dumps(result["pulses"]),
                     now,
                 ),
@@ -949,6 +977,18 @@ class QELLabEngine:
             cov_rows = conn.execute("SELECT * FROM covenants ORDER BY created_at DESC").fetchall()
             covenants = [QuantumCovenant(**dict(r)) for r in cov_rows]
             links = self._compute_links(nodes)
+            circulating = round(sum(n.balance for n in nodes), 4)
+            rw_row = conn.execute("SELECT value FROM meta WHERE key = 'woven_rewards_chy'").fetchone()
+            woven_rewards = float(rw_row["value"]) if rw_row else 0.0
+            current_reward = round(CHY_BASE_WEAVE_REWARD * max(0.0, 1.0 - circulating / CHY_SUPPLY_CAP), 4)
+            tokenomics = TokenomicsSnapshot(
+                supply_cap_chy=CHY_SUPPLY_CAP,
+                circulating_chy=circulating,
+                woven_rewards_chy=round(woven_rewards, 4),
+                current_reward_chy=current_reward,
+                base_reward_chy=CHY_BASE_WEAVE_REWARD,
+                utilization_pct=round((circulating / CHY_SUPPLY_CAP) * 100.0, 3),
+            )
 
             ev_rows = conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 120").fetchall()
             events = [TelemetryEvent(**dict(r)) for r in reversed(ev_rows)]
@@ -980,6 +1020,7 @@ class QELLabEngine:
                 chsh_runs=chsh_runs,
                 covenants=covenants,
                 links=links,
+                tokenomics=tokenomics,
                 events=events,
                 metrics=metrics,
             )

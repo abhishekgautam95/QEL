@@ -394,9 +394,20 @@ def simulate_bb84(
     qber = (mismatches / sifted_len) if sifted_len > 0 else 0.0
     secure = sifted_len > 0 and qber <= QBER_SECURITY_THRESHOLD
     key_fingerprint = None
+    final_secret_bits = 0
     if secure:
         raw_bits = "".join(str(b) for b in alice_sifted).encode("utf-8")
         key_fingerprint = hashlib.sha256(raw_bits).hexdigest()[:24]
+        # Binary entropy h(QBER) estimates information leaked to Eve / error correction cost
+        h_q = (
+            0.0
+            if qber <= 0.0
+            else (-qber * math.log2(qber) - (1.0 - qber) * math.log2(1.0 - qber))
+        )
+        # Remaining secret key length after parity check & privacy amplification (Devetak-Winter bound)
+        check_bits = max(2, sifted_len // 4)
+        usable = max(0, sifted_len - check_bits)
+        final_secret_bits = max(0, int(round(usable * max(0.0, 1.0 - 2.0 * h_q))))
 
     return {
         "num_qubits": n,
@@ -410,5 +421,6 @@ def simulate_bb84(
         "status": "secure" if secure else "compromised",
         "key_fingerprint": key_fingerprint,
         "sifted_key_preview": "".join(str(b) for b in alice_sifted[:24]) if secure else None,
+        "final_secret_bits": final_secret_bits,
         "pulses": pulses,
     }

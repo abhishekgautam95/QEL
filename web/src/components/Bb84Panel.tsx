@@ -185,26 +185,59 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
           </div>
 
           {latest.key_fingerprint && (
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(latest.key_fingerprint!);
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
-              }}
-              className="w-full text-left rounded-lg bg-slate-950/80 border border-emerald-500/30 hover:border-emerald-400/60 px-2.5 py-2 text-[10px] font-mono flex items-center justify-between gap-2 transition-colors"
-              title="Click to copy sifted key fingerprint"
-            >
-              <div className="min-w-0">
-                <div className="text-slate-400">Sifted Key SHA-256 Fingerprint</div>
-                <div className="text-emerald-300 break-all mt-0.5">{latest.key_fingerprint}</div>
+            <div className="space-y-2">
+              {/* Devetak-Winter key distillation funnel */}
+              <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px] tabular-nums">
+                <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
+                  <div className="text-[8.5px] text-slate-500">RAW QUBITS</div>
+                  <div className="text-slate-200 font-bold">{latest.num_qubits}</div>
+                </div>
+                <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
+                  <div className="text-[8.5px] text-slate-500">SIFTED</div>
+                  <div className="text-cyan-300 font-bold">{latest.sifted_length}</div>
+                </div>
+                <div className="rounded-lg bg-[#050810] border border-emerald-500/30 py-1.5">
+                  <div className="text-[8.5px] text-slate-500">SECRET BITS</div>
+                  <div className="text-emerald-300 font-bold">{latest.final_secret_bits}</div>
+                </div>
               </div>
-              {copied ? (
-                <Check size={13} className="text-emerald-400 shrink-0" />
-              ) : (
-                <Copy size={13} className="text-slate-500 shrink-0" />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(latest.key_fingerprint!);
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1500);
+                }}
+                className="w-full text-left rounded-lg bg-slate-950/80 border border-emerald-500/30 hover:border-emerald-400/60 px-2.5 py-2 text-[10px] font-mono flex items-center justify-between gap-2 transition-colors"
+                title="Click to copy sifted key fingerprint"
+              >
+                <div className="min-w-0">
+                  <div className="text-slate-400">Sifted Key SHA-256 Fingerprint</div>
+                  <div className="text-emerald-300 break-all mt-0.5">{latest.key_fingerprint}</div>
+                </div>
+                {copied ? (
+                  <Check size={13} className="text-emerald-400 shrink-0" />
+                ) : (
+                  <Copy size={13} className="text-slate-500 shrink-0" />
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Soap Bubble Observer Effect visual when Eve compromises the link */}
+          {latest.status === 'compromised' && (
+            <div className="rounded-lg bg-[#050810] border border-rose-500/35 p-2.5 flex items-center gap-3">
+              <svg viewBox="0 0 110 48" className="w-24 shrink-0" role="img" aria-label="Soap bubble observer effect">
+                <circle cx="24" cy="24" r="13" fill="rgba(244,63,94,0.12)" stroke="#fb7185" strokeWidth="1.2" strokeDasharray="3 3" />
+                <circle cx="86" cy="24" r="13" fill="rgba(244,63,94,0.12)" stroke="#fb7185" strokeWidth="1.2" strokeDasharray="3 3" />
+                <line x1="37" y1="24" x2="50" y2="24" stroke="#f43f5e" strokeWidth="1.2" strokeDasharray="2 2" />
+                <line x1="60" y1="24" x2="73" y2="24" stroke="#f43f5e" strokeWidth="1.2" strokeDasharray="2 2" />
+                <path d="M51 16 L59 32 M59 16 L51 32" stroke="#fda4af" strokeWidth="2" />
+              </svg>
+              <div className="text-[10px] font-mono text-rose-200/90 leading-snug">
+                <strong>Soap Bubble Effect:</strong> Eve’s probe popped the coherent state, spiking QBER above 11%. Key discarded automatically.
+              </div>
+            </div>
           )}
 
           {/* Photon basis comparison strip */}
