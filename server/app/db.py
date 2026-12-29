@@ -9,10 +9,10 @@ from typing import Any
 from .crypto import compute_block_hash, compute_merkle_root
 
 SEED_NODES = [
-    ("delhi", "Delhi", "Abhishek", 28.6139, 77.2090, 1000.0, "Core Hub"),
-    ("zurich", "Zurich", "Elena", 47.3769, 8.5417, 1000.0, "Bell Relay"),
-    ("san-francisco", "San Francisco", "Pia", 37.7749, -122.4194, 1000.0, "Edge Node"),
-    ("tokyo", "Tokyo", "Ankit", 35.6762, 139.6503, 1000.0, "QKD Repeater"),
+    ("delhi", "Delhi", "Abhishek", 28.6139, 77.2090, 1000.0, "Genesis Weaver"),
+    ("zurich", "Zurich", "Elena", 47.3769, 8.5417, 1000.0, "Bell Weaver"),
+    ("san-francisco", "San Francisco", "Pia", 37.7749, -122.4194, 1000.0, "Edge Weaver"),
+    ("tokyo", "Tokyo", "Ankit", 35.6762, 139.6503, 1000.0, "QKD Weaver"),
 ]
 
 SEED_ASSETS = [
@@ -20,6 +20,21 @@ SEED_ASSETS = [
     ("bell-seal", "Bell Seal", "artifact", "zurich", "anchored", None),
     ("data-packet", "Data Packet", "packet", "tokyo", "anchored", None),
 ]
+
+SEED_COVENANT = (
+    "anjali-monsoon-insurance",
+    "Anjali's Monsoon Crop Insurance",
+    "Anjali (Farmer)",
+    "delhi",
+    "zurich",
+    25.0,
+    120.0,
+    "rainfall_mm",
+    150.0,
+    "superposed",
+    None,
+    None,
+)
 
 
 class LabDB:
@@ -144,6 +159,24 @@ class LabDB:
                 payload_json TEXT NOT NULL,
                 created_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS covenants (
+                covenant_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                beneficiary_label TEXT NOT NULL,
+                beneficiary_node_id TEXT NOT NULL,
+                underwriter_node_id TEXT NOT NULL,
+                premium_chy REAL NOT NULL,
+                payout_chy REAL NOT NULL,
+                oracle_metric TEXT NOT NULL,
+                threshold_value REAL NOT NULL,
+                state TEXT NOT NULL,
+                observed_value REAL,
+                outcome TEXT,
+                created_at REAL NOT NULL,
+                resolved_at REAL,
+                FOREIGN KEY(beneficiary_node_id) REFERENCES nodes(id),
+                FOREIGN KEY(underwriter_node_id) REFERENCES nodes(id)
+            );
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp REAL NOT NULL,
@@ -191,6 +224,7 @@ class LabDB:
                 DELETE FROM blocks;
                 DELETE FROM bb84_sessions;
                 DELETE FROM chsh_runs;
+                DELETE FROM covenants;
                 DELETE FROM assets;
                 DELETE FROM nodes;
                 DELETE FROM events;
@@ -213,19 +247,36 @@ class LabDB:
                 "INSERT INTO blocks (idx, timestamp, nonce, previous_hash, merkle_root, block_hash) VALUES (?, ?, ?, ?, ?, ?)",
                 (1, now, 0, genesis_prev, genesis_merkle, genesis_hash),
             )
+            self._conn.execute(
+                """
+                INSERT INTO covenants (
+                    covenant_id, title, beneficiary_label, beneficiary_node_id,
+                    underwriter_node_id, premium_chy, payout_chy, oracle_metric,
+                    threshold_value, state, observed_value, outcome, created_at, resolved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                """,
+                (*SEED_COVENANT, now),
+            )
             self._conn.execute("INSERT INTO meta (key, value) VALUES ('seeded', '1')")
             self.log_event(
                 "quantum",
                 "genesis",
-                "QEL Lab initialized. Genesis Merkle block #1 forged.",
+                "QEL Oracle Engine initialized. Genesis block #1 woven with Weaver network.",
                 None,
                 now,
             )
             self.log_event(
                 "info",
                 "network",
-                "Quantum hubs online: Delhi, Zurich, San Francisco, Tokyo.",
+                "Weaver nodes online: Delhi, Zurich, San Francisco, Tokyo.",
                 None,
+                now,
+            )
+            self.log_event(
+                "quantum",
+                "covenant",
+                "Quantum Covenant seeded: Anjali's Monsoon Crop Insurance held in superposition (< 150 mm).",
+                SEED_COVENANT[0],
                 now,
             )
             self._conn.commit()

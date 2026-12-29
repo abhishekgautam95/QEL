@@ -46,7 +46,9 @@ When `web/dist/` exists, FastAPI serves both the compiled SPA and the `/api/*` +
 
 | Area | What It Does |
 | --- | --- |
-| **Ch (Channels)** | Prepare tunable $\lvert\psi(\theta)\rangle = \text{CNOT}(0 \to 1)(R_y(\theta) \otimes I)\lvert 00\rangle$ transfer channels between global hubs with a live SVG circuit, Werner noise `D(p)`, Born-rule collapse, forced basis collapse, or Eve interception. |
+| **Ch (Channels)** | Prepare tunable $\lvert\psi(\theta)\rangle = \text{CNOT}(0 \to 1)(R_y(\theta) \otimes I)\lvert 00\rangle$ **Chhaya (CHY)** transfer channels (**Anima** / **Corpus** legs) between **Weaver** nodes with a live SVG circuit, Bloch sphere, Werner noise `D(p)`, Born-rule collapse, or Eve interception. |
+| **Cov (Quantum Covenants)** | Seeded with *Anjali's Monsoon Crop Insurance* — hold premiums & payouts in superposition and collapse to `PAYOUT` or `PREMIUM RETAINED` from a simulated satellite weather oracle. |
+| **QRC Wallet (The Keystone)** | Interactive bio-integrated wallet prototype (`QRC` header button) with local cardiac/neural resonance waveform and simulated local SHA-256 authorization lock. |
 | **Bell (CHSH Lab)** | Run empirical shot-by-shot CHSH Bell-inequality tests at optimal Horodecki angles across real great-circle hub distances. Toggle **Quantum Repeaters** to lift long-haul routes (e.g., Delhi ↔ San Francisco) back above the classical LHV limit ($S > 2.0$). |
 | **BB84 (QKD)** | Execute `Z`/`X` basis-sifted key exchanges with optional **Eve intercept-resend** interference, live **QBER gauge** vs the `11.0%` Shor-Preskill limit, per-pulse basis grid, and bind secure key fingerprints to channels. |
 | **Merkle (Ledger)** | Inspect PoW nonces, block hashes, and binary Merkle roots. Verify per-transaction **Merkle inclusion proofs** and run a non-destructive **Tamper Test** (`+9999 Q` forged clone) without corrupting live history. |
@@ -128,6 +130,7 @@ cd web && npm run typecheck && npm run build
 
 ## Deep-Dive Documentation
 
+- **[QEL Whitepaper (by Abhishek)](WHITEPAPER.md)** — Full vision paper covering *Chhaya (CHY)*, *Anima/Corpus* pairs, *QRC Wallets*, *Quantum Covenants*, and the *Project Chimera* roadmap.
 - **[Architecture & Data Flow](docs/ARCHITECTURE.md)** — Backend layers, SQLite schema, immutable Merkle commitment design, and 3D globe rendering.
 - **[Quantum Math & Noise Model](docs/QUANTUM_MATH.md)** — Statevector equations, Werner fiber attenuation, Horodecki CHSH sampling, and BB84 QBER derivations.
 - **[REST & WebSocket API Reference](docs/API.md)** — Every endpoint, request/response contract, status codes, and `curl` examples.

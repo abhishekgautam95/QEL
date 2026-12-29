@@ -595,7 +595,7 @@ export function GlobeLab({
                 </div>
                 <div className="text-right font-mono tabular-nums shrink-0">
                   <div className="text-xs font-bold text-cyan-200">{n.balance.toFixed(0)}</div>
-                  <div className="text-[8px] text-slate-500 uppercase tracking-wider">Q-Coins</div>
+                  <div className="text-[8px] text-slate-500 uppercase tracking-wider">CHY</div>
                 </div>
               </div>
             );

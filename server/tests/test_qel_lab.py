@@ -291,3 +291,55 @@ def test_repeater_pathfinding_and_export_endpoint(tmp_path: Path, monkeypatch: p
             assert len(data["snapshot"]["nodes"]) == 4
     finally:
         test_db.close()
+
+
+def test_quantum_covenant_crop_insurance_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "cov.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2)
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+    try:
+        with TestClient(server_main.app) as client:
+            snap = client.get("/api/snapshot").json()
+            assert len(snap["covenants"]) == 1
+            seeded = snap["covenants"][0]
+            assert seeded["covenant_id"] == "anjali-monsoon-insurance"
+            assert seeded["state"] == "superposed"
+
+            # Drought (< 150 mm) -> PAYOUT
+            res = client.post(
+                "/api/covenants/resolve",
+                json={"covenant_id": seeded["covenant_id"], "observed_rainfall_mm": 82.0},
+            )
+            assert res.status_code == 200
+            assert res.json()["state"] == "payout"
+
+            # Double-resolve blocked
+            dup = client.post(
+                "/api/covenants/resolve",
+                json={"covenant_id": seeded["covenant_id"], "observed_rainfall_mm": 220.0},
+            )
+            assert dup.status_code == 409
+
+            # New covenant resolving to PREMIUM_RETAINED (>= threshold)
+            created = client.post(
+                "/api/covenants",
+                json={
+                    "title": "Rabi Drought Cover",
+                    "beneficiary_label": "Kiran",
+                    "beneficiary_node_id": "tokyo",
+                    "underwriter_node_id": "san-francisco",
+                    "premium_chy": 20,
+                    "payout_chy": 90,
+                    "threshold_value": 100,
+                },
+            )
+            assert created.status_code == 201
+            retained = client.post(
+                "/api/covenants/resolve",
+                json={"covenant_id": created.json()["covenant_id"], "observed_rainfall_mm": 160.0},
+            )
+            assert retained.status_code == 200
+            assert retained.json()["state"] == "premium_retained"
+    finally:
+        test_db.close()

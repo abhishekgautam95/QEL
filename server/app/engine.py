@@ -26,6 +26,7 @@ from .models import (
     MerkleProofResponse,
     QuantumAsset,
     QuantumChannel,
+    QuantumCovenant,
     StatevectorSnapshot,
     TamperSimulationResponse,
     TelemetryEvent,
@@ -663,6 +664,123 @@ class QELLabEngine:
             conn.commit()
             return row["city"]
 
+    def create_covenant(
+        self,
+        title: str,
+        beneficiary_label: str,
+        beneficiary_node_id: str,
+        underwriter_node_id: str,
+        premium_chy: float,
+        payout_chy: float,
+        threshold_value: float,
+    ) -> QuantumCovenant:
+        if beneficiary_node_id == underwriter_node_id:
+            raise LabError("Beneficiary and underwriter must be distinct Weaver nodes.")
+        with self.db.lock():
+            conn = self.db.conn
+            b_node = conn.execute("SELECT * FROM nodes WHERE id = ?", (beneficiary_node_id,)).fetchone()
+            u_node = conn.execute("SELECT * FROM nodes WHERE id = ?", (underwriter_node_id,)).fetchone()
+            if not b_node or not u_node:
+                raise LabError("Unknown Weaver node for Quantum Covenant.", status_code=404)
+            cid = uuid4().hex[:16]
+            now = round(time.time(), 6)
+            conn.execute(
+                """
+                INSERT INTO covenants (
+                    covenant_id, title, beneficiary_label, beneficiary_node_id,
+                    underwriter_node_id, premium_chy, payout_chy, oracle_metric,
+                    threshold_value, state, observed_value, outcome, created_at, resolved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'rainfall_mm', ?, 'superposed', NULL, NULL, ?, NULL)
+                """,
+                (
+                    cid,
+                    title.strip(),
+                    beneficiary_label.strip(),
+                    beneficiary_node_id,
+                    underwriter_node_id,
+                    round(premium_chy, 4),
+                    round(payout_chy, 4),
+                    round(threshold_value, 2),
+                    now,
+                ),
+            )
+            self.db.log_event(
+                "quantum",
+                "covenant",
+                f"Covenant created: {title.strip()} ({beneficiary_label.strip()}). "
+                f"Trigger: rainfall < {threshold_value:.0f} mm → {payout_chy:.0f} CHY payout.",
+                cid,
+                now,
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM covenants WHERE covenant_id = ?", (cid,)).fetchone()
+            return QuantumCovenant(**dict(row))
+
+    def resolve_covenant(self, covenant_id: str, observed_rainfall_mm: float) -> QuantumCovenant:
+        with self.db.lock():
+            conn = self.db.conn
+            cov = conn.execute("SELECT * FROM covenants WHERE covenant_id = ?", (covenant_id,)).fetchone()
+            if not cov:
+                raise LabError("Quantum Covenant not found.", status_code=404)
+            if cov["state"] != "superposed":
+                raise LabError("Quantum Covenant has already collapsed.", status_code=409)
+
+            now = round(time.time(), 6)
+            rainfall = round(float(observed_rainfall_mm), 2)
+            trigger_met = rainfall < float(cov["threshold_value"])
+
+            if trigger_met:
+                new_state = "payout"
+                outcome = f"Drought verified ({rainfall:.0f} mm < {cov['threshold_value']:.0f} mm) — PAYOUT executed."
+                conn.execute(
+                    "UPDATE nodes SET balance = ROUND(balance - ?, 4) WHERE id = ?",
+                    (cov["payout_chy"], cov["underwriter_node_id"]),
+                )
+                conn.execute(
+                    "UPDATE nodes SET balance = ROUND(balance + ?, 4) WHERE id = ?",
+                    (cov["payout_chy"], cov["beneficiary_node_id"]),
+                )
+                self.db.log_event(
+                    "success",
+                    "covenant",
+                    f"Covenant '{cov['title']}' collapsed → PAYOUT ({cov['payout_chy']:.0f} CHY to {cov['beneficiary_label']}).",
+                    covenant_id,
+                    now,
+                )
+            else:
+                new_state = "premium_retained"
+                outcome = (
+                    f"Adequate rainfall ({rainfall:.0f} mm ≥ {cov['threshold_value']:.0f} mm) — "
+                    f"PREMIUM RETAINED by underwriter."
+                )
+                conn.execute(
+                    "UPDATE nodes SET balance = ROUND(balance - ?, 4) WHERE id = ?",
+                    (cov["premium_chy"], cov["beneficiary_node_id"]),
+                )
+                conn.execute(
+                    "UPDATE nodes SET balance = ROUND(balance + ?, 4) WHERE id = ?",
+                    (cov["premium_chy"], cov["underwriter_node_id"]),
+                )
+                self.db.log_event(
+                    "info",
+                    "covenant",
+                    f"Covenant '{cov['title']}' collapsed → PREMIUM RETAINED ({cov['premium_chy']:.0f} CHY).",
+                    covenant_id,
+                    now,
+                )
+
+            conn.execute(
+                """
+                UPDATE covenants
+                SET state = ?, observed_value = ?, outcome = ?, resolved_at = ?
+                WHERE covenant_id = ?
+                """,
+                (new_state, rainfall, outcome, now, covenant_id),
+            )
+            conn.commit()
+            updated = conn.execute("SELECT * FROM covenants WHERE covenant_id = ?", (covenant_id,)).fetchone()
+            return QuantumCovenant(**dict(updated))
+
     def audit_chain(self) -> ChainAuditResponse:
         with self.db.lock():
             conn = self.db.conn
@@ -828,6 +946,8 @@ class QELLabEngine:
 
             chsh_rows = conn.execute("SELECT payload_json FROM chsh_runs ORDER BY created_at DESC LIMIT 20").fetchall()
             chsh_runs = [ChshResult(**json.loads(r["payload_json"])) for r in chsh_rows]
+            cov_rows = conn.execute("SELECT * FROM covenants ORDER BY created_at DESC").fetchall()
+            covenants = [QuantumCovenant(**dict(r)) for r in cov_rows]
             links = self._compute_links(nodes)
 
             ev_rows = conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 120").fetchall()
@@ -846,6 +966,7 @@ class QELLabEngine:
                 bb84_runs=len(bb84_sessions),
                 bb84_compromised=sum(1 for s in bb84_sessions if s.status == "compromised"),
                 chsh_runs=len(chsh_runs),
+                superposed_covenants=sum(1 for c in covenants if c.state == "superposed"),
                 chain_valid=audit.valid,
             )
 
@@ -857,6 +978,7 @@ class QELLabEngine:
                 pending_txs=pending_txs,
                 bb84_sessions=bb84_sessions,
                 chsh_runs=chsh_runs,
+                covenants=covenants,
                 links=links,
                 events=events,
                 metrics=metrics,

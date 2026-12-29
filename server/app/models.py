@@ -180,6 +180,38 @@ class ChshRequest(BaseModel):
     manual_noise_p: float | None = Field(default=None, ge=0.0, le=0.95)
 
 
+class QuantumCovenant(BaseModel):
+    covenant_id: str
+    title: str
+    beneficiary_label: str
+    beneficiary_node_id: str
+    underwriter_node_id: str
+    premium_chy: float
+    payout_chy: float
+    oracle_metric: str
+    threshold_value: float
+    state: Literal["superposed", "payout", "premium_retained"]
+    observed_value: float | None = None
+    outcome: str | None = None
+    created_at: float
+    resolved_at: float | None = None
+
+
+class CreateCovenantRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=80)
+    beneficiary_label: str = Field(default="Anjali", min_length=2, max_length=40)
+    beneficiary_node_id: str = "delhi"
+    underwriter_node_id: str = "zurich"
+    premium_chy: float = Field(default=25.0, gt=0, le=100_000)
+    payout_chy: float = Field(default=120.0, gt=0, le=100_000)
+    threshold_value: float = Field(default=150.0, gt=0, le=5000)
+
+
+class ResolveCovenantRequest(BaseModel):
+    covenant_id: str
+    observed_rainfall_mm: float = Field(ge=0.0, le=5000.0)
+
+
 class LabMetrics(BaseModel):
     chain_length: int
     pow_difficulty: int
@@ -192,6 +224,7 @@ class LabMetrics(BaseModel):
     bb84_runs: int
     bb84_compromised: int
     chsh_runs: int
+    superposed_covenants: int
     chain_valid: bool
 
 
@@ -203,6 +236,7 @@ class LabSnapshot(BaseModel):
     pending_txs: list[LedgerTx]
     bb84_sessions: list[Bb84Session]
     chsh_runs: list[ChshResult]
+    covenants: list[QuantumCovenant]
     links: list[LinkNoiseInfo]
     events: list[TelemetryEvent]
     metrics: LabMetrics

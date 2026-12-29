@@ -126,7 +126,7 @@ export function ChannelsPanel({
             >
               {nodes.map((n) => (
                 <option key={n.id} value={n.id}>
-                  {n.city} ({n.balance.toFixed(0)} Q)
+                  {n.city} ({n.balance.toFixed(0)} CHY)
                 </option>
               ))}
             </select>
@@ -151,7 +151,7 @@ export function ChannelsPanel({
 
         <div className="grid grid-cols-3 gap-2">
           <label className="text-[10px] font-mono text-slate-400 flex flex-col gap-1">
-            Amount (Q)
+            Amount (CHY)
             <input
               type="number"
               min="1"
@@ -300,7 +300,7 @@ export function ChannelsPanel({
                   <div>
                     <div className="text-xs font-mono font-semibold text-slate-100">
                       {s?.city ?? ch.sender_id} → {r?.city ?? ch.recipient_id}{' '}
-                      <span className="text-sky-300 tabular-nums">{ch.amount.toFixed(0)} Q</span>
+                      <span className="text-sky-300 tabular-nums">{ch.amount.toFixed(0)} CHY</span>
                     </div>
                     <div className="text-[10px] font-mono text-slate-400 flex flex-wrap gap-x-2 mt-0.5">
                       <span>ch:{ch.channel_id.slice(0, 8)}</span>
@@ -331,8 +331,8 @@ export function ChannelsPanel({
                     <div className="bg-rose-400/70" style={{ width: `${ch.statevector.prob_11 * 100}%` }} />
                   </div>
                   <div className="flex justify-between text-[9px] font-mono text-slate-400 tabular-nums">
-                    <span>|00⟩ settle: {(ch.statevector.prob_00 * 100).toFixed(1)}%</span>
-                    <span>|11⟩ void: {(ch.statevector.prob_11 * 100).toFixed(1)}%</span>
+                    <span>|00⟩ Anima settle: {(ch.statevector.prob_00 * 100).toFixed(1)}%</span>
+                    <span>|11⟩ Corpus void: {(ch.statevector.prob_11 * 100).toFixed(1)}%</span>
                   </div>
                 </div>
 

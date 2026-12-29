@@ -164,6 +164,23 @@ export interface LinkNoiseInfo {
   repeater_distance_km: number;
 }
 
+export interface QuantumCovenant {
+  covenant_id: string;
+  title: string;
+  beneficiary_label: string;
+  beneficiary_node_id: string;
+  underwriter_node_id: string;
+  premium_chy: number;
+  payout_chy: number;
+  oracle_metric: string;
+  threshold_value: number;
+  state: 'superposed' | 'payout' | 'premium_retained';
+  observed_value: number | null;
+  outcome: string | null;
+  created_at: number;
+  resolved_at: number | null;
+}
+
 export interface LabMetrics {
   chain_length: number;
   pow_difficulty: number;
@@ -176,6 +193,7 @@ export interface LabMetrics {
   bb84_runs: number;
   bb84_compromised: number;
   chsh_runs: number;
+  superposed_covenants: number;
   chain_valid: boolean;
 }
 
@@ -187,6 +205,7 @@ export interface LabSnapshot {
   pending_txs: LedgerTx[];
   bb84_sessions: Bb84Session[];
   chsh_runs: ChshResult[];
+  covenants: QuantumCovenant[];
   links: LinkNoiseInfo[];
   events: TelemetryEvent[];
   metrics: LabMetrics;

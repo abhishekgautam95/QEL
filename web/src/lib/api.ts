@@ -5,6 +5,7 @@ import {
   LabSnapshot,
   MeasurementMode,
   MerkleProofResponse,
+  QuantumCovenant,
   TamperSimulationResponse,
   WsPayload,
 } from '../types';
@@ -103,6 +104,24 @@ export const labApi = {
     }),
   removeNode: (nodeId: string) =>
     http<{ message: string }>(`/api/nodes/${nodeId}`, { method: 'DELETE' }),
+  createCovenant: (payload: {
+    title: string;
+    beneficiary_label: string;
+    beneficiary_node_id: string;
+    underwriter_node_id: string;
+    premium_chy: number;
+    payout_chy: number;
+    threshold_value: number;
+  }) =>
+    http<QuantumCovenant>('/api/covenants', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resolveCovenant: (covenant_id: string, observed_rainfall_mm: number) =>
+    http<QuantumCovenant>('/api/covenants/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ covenant_id, observed_rainfall_mm }),
+    }),
   reset: () => http<LabSnapshot>('/api/reset', { method: 'POST' }),
 };
 

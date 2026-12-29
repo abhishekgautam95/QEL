@@ -180,13 +180,13 @@ export function LedgerPanel({
                   className="rounded bg-slate-950/75 border border-slate-800 px-2 py-1 text-[10px] font-mono flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0 truncate">
-                    <span className="text-slate-500 mr-1">{tx.leg === 'primary' ? 'PRI' : 'CONJ'}</span>
+                    <span className="text-slate-500 mr-1">{tx.leg === 'primary' ? 'ANIMA' : 'CORPUS'}</span>
                     <span className="text-slate-200">
                       {byId.get(tx.sender_id)?.city ?? tx.sender_id} →{' '}
                       {byId.get(tx.recipient_id)?.city ?? tx.recipient_id}
                     </span>{' '}
                     <span className={tx.amount >= 0 ? 'text-sky-300' : 'text-rose-300'}>
-                      {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} Q
+                      {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} CHY
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">

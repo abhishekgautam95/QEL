@@ -20,6 +20,7 @@ from .models import (
     ChshRequest,
     ChshResult,
     CreateChannelRequest,
+    CreateCovenantRequest,
     CreateNodeRequest,
     HubNode,
     InterceptRequest,
@@ -27,6 +28,8 @@ from .models import (
     LinkNoiseInfo,
     MeasureChannelRequest,
     MerkleProofResponse,
+    QuantumCovenant,
+    ResolveCovenantRequest,
     TamperSimulationResponse,
 )
 
@@ -201,6 +204,37 @@ async def remove_node(node_id: str) -> dict[str, str]:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     await _emit("node_removed", {"node_id": node_id})
     return {"message": f"Hub {city} removed."}
+
+
+@app.post("/api/covenants", response_model=QuantumCovenant, status_code=201)
+async def create_covenant(req: CreateCovenantRequest) -> QuantumCovenant:
+    try:
+        cov = engine.create_covenant(
+            title=req.title,
+            beneficiary_label=req.beneficiary_label,
+            beneficiary_node_id=req.beneficiary_node_id,
+            underwriter_node_id=req.underwriter_node_id,
+            premium_chy=req.premium_chy,
+            payout_chy=req.payout_chy,
+            threshold_value=req.threshold_value,
+        )
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    await _emit("covenant_created", {"covenant_id": cov.covenant_id})
+    return cov
+
+
+@app.post("/api/covenants/resolve", response_model=QuantumCovenant)
+async def resolve_covenant(req: ResolveCovenantRequest) -> QuantumCovenant:
+    try:
+        cov = engine.resolve_covenant(
+            covenant_id=req.covenant_id,
+            observed_rainfall_mm=req.observed_rainfall_mm,
+        )
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    await _emit("covenant_resolved", {"covenant_id": cov.covenant_id, "state": cov.state})
+    return cov
 
 
 @app.post("/api/chsh", response_model=ChshResult, status_code=201)

@@ -4,6 +4,8 @@ import {
   BarChart3,
   CheckCircle2,
   ChevronDown,
+  CloudRain,
+  Fingerprint,
   FlaskConical,
   KeyRound,
   Layers,
@@ -19,18 +21,23 @@ import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { Bb84Panel } from './components/Bb84Panel';
 import { ChannelsPanel } from './components/ChannelsPanel';
 import { ChshLabPanel } from './components/ChshLabPanel';
+import { CovenantsPanel } from './components/CovenantsPanel';
 import { EventFeed } from './components/EventFeed';
 import { GlobeLab } from './components/GlobeLab';
 import { LedgerPanel } from './components/LedgerPanel';
+import { QrcWalletModal } from './components/QrcWalletModal';
 import { ChainAuditResponse, LabSnapshot, MeasurementMode } from './types';
 
-type Tab = 'channels' | 'chsh' | 'bb84' | 'ledger' | 'stats' | 'log';
+type Tab = 'channels' | 'covenants' | 'chsh' | 'bb84' | 'ledger' | 'stats' | 'log';
 
 export default function App() {
   const [snap, setSnap] = useState<LabSnapshot | null>(null);
   const [online, setOnline] = useState(false);
   const [tab, setTab] = useState<Tab>('channels');
   const [eveMode, setEveMode] = useState(false);
+  const [qrcOpen, setQrcOpen] = useState(false);
+  const [qrcLocked, setQrcLocked] = useState(false);
+  const [qrcSig, setQrcSig] = useState<string | null>(null);
   const [scenariosOpen, setScenariosOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [audit, setAudit] = useState<ChainAuditResponse | null>(null);
@@ -59,13 +66,15 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (e.key === 'Escape') {
         setScenariosOpen(false);
+        setQrcOpen(false);
         setSelectedAssetId(null);
       } else if (e.key === '1') setTab('channels');
-      else if (e.key === '2') setTab('chsh');
-      else if (e.key === '3') setTab('bb84');
-      else if (e.key === '4') setTab('ledger');
-      else if (e.key === '5') setTab('stats');
-      else if (e.key === '6') setTab('log');
+      else if (e.key === '2') setTab('covenants');
+      else if (e.key === '3') setTab('chsh');
+      else if (e.key === '4') setTab('bb84');
+      else if (e.key === '5') setTab('ledger');
+      else if (e.key === '6') setTab('stats');
+      else if (e.key === '7') setTab('log');
       else if (e.key.toLowerCase() === 'e') setEveMode((v) => !v);
     };
     window.addEventListener('keydown', onKey);
@@ -114,10 +123,33 @@ export default function App() {
     }
   };
 
-  const runScenario = async (kind: 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit') => {
+  const runScenario = async (
+    kind: 'priya_ravi' | 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit'
+  ) => {
     setScenariosOpen(false);
     await wrap(async () => {
-      if (kind === 'bell_transfer') {
+      if (kind === 'priya_ravi') {
+        if (!snap?.nodes.some((n) => n.id === 'new-york')) {
+          await labApi.addNode({
+            city: 'New York',
+            operator: 'Ravi',
+            lat: 40.7128,
+            lon: -74.006,
+            role: 'Edge Weaver',
+          });
+        }
+        const res = await labApi.createChannel({
+          sender_id: 'delhi',
+          recipient_id: 'new-york',
+          amount: 10,
+          theta_deg: 90,
+          use_repeaters: true,
+          auto_mine: true,
+        });
+        await labApi.measureChannel(res.channel.channel_id, 'force_00');
+        setTab('channels');
+        notify('Whitepaper scenario: Priya (Delhi) → Ravi (New York), 10 CHY reassigned!', 'ok');
+      } else if (kind === 'bell_transfer') {
         const qkd = await labApi.runBb84({
           sender_id: 'delhi',
           recipient_id: 'zurich',
@@ -290,17 +322,18 @@ export default function App() {
                   Guided Experiments
                 </div>
                 {[
+                  ['priya_ravi', 'Priya → Ravi (10 CHY)', 'Delhi → New York whitepaper demo', 'text-sky-300'],
                   ['bell_transfer', 'Secure Bell Transfer', 'BB84 → Bell channel → PoW → Born', 'text-cyan-300'],
                   ['eve_bb84', 'Eve Intercept Attack', 'Tokyo ↔ SF BB84 with Eve enabled', 'text-rose-300'],
                   ['repeater_compare', 'Direct vs Repeater CHSH', 'Delhi ↔ SF multi-hop swap test', 'text-emerald-300'],
-                  ['tamper_audit', 'Merkle Tamper Audit', 'Forged +9999 Q clone verification', 'text-amber-300'],
+                  ['tamper_audit', 'Merkle Tamper Audit', 'Forged +9999 CHY clone verification', 'text-amber-300'],
                 ].map(([id, title, sub, color]) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() =>
                       void runScenario(
-                        id as 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit'
+                        id as 'priya_ravi' | 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit'
                       )
                     }
                     className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/[0.06] transition-colors"
@@ -312,6 +345,18 @@ export default function App() {
               </div>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => setQrcOpen(true)}
+            title="Open QRC Bio-Synced Wallet (The Keystone)"
+            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-all ${
+              qrcLocked && !qrcSig
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                : 'glass-pill text-cyan-200 hover:border-cyan-400/50'
+            }`}
+          >
+            <Fingerprint size={12} /> <span className="hidden sm:inline">QRC</span>
+          </button>
           <button
             type="button"
             onClick={() => setEveMode((v) => !v)}
@@ -366,15 +411,16 @@ export default function App() {
         </section>
 
         <section className="lg:w-[46%] xl:w-[43%] flex flex-col min-h-0 p-3.5 gap-3 bg-[#060a14]/90">
-          <div className="grid grid-cols-6 gap-1 p-1 rounded-xl glass-panel shrink-0">
+          <div className="grid grid-cols-7 gap-1 p-1 rounded-xl glass-panel shrink-0">
             {(
               [
                 ['channels', 'Ch', Activity, m?.superposed_channels ?? 0, '1'],
-                ['chsh', 'Bell', FlaskConical, 0, '2'],
-                ['bb84', 'BB84', KeyRound, 0, '3'],
-                ['ledger', 'Merkle', Layers, m?.pending_txs ?? 0, '4'],
-                ['stats', 'Stats', BarChart3, 0, '5'],
-                ['log', 'Log', Terminal, 0, '6'],
+                ['covenants', 'Cov', CloudRain, m?.superposed_covenants ?? 0, '2'],
+                ['chsh', 'Bell', FlaskConical, 0, '3'],
+                ['bb84', 'BB84', KeyRound, 0, '4'],
+                ['ledger', 'Merkle', Layers, m?.pending_txs ?? 0, '5'],
+                ['stats', 'Stats', BarChart3, 0, '6'],
+                ['log', 'Log', Terminal, 0, '7'],
               ] as const
             ).map(([id, label, Icon, badge, shortcut]) => (
               <button
@@ -411,6 +457,11 @@ export default function App() {
                 busy={busy}
                 onCreate={(payload) =>
                   wrap(async () => {
+                    if (qrcLocked && !qrcSig) {
+                      setQrcOpen(true);
+                      notify('QRC Wallet locked — bio-sync in The Keystone to authorize CHY transfer.', 'warn');
+                      return;
+                    }
                     const res = await labApi.createChannel(payload);
                     notify(res.message, 'ok');
                   })
@@ -431,6 +482,25 @@ export default function App() {
                   wrap(async () => {
                     const res = await labApi.intercept({ channel_id: id });
                     notify(res.message, 'err');
+                  })
+                }
+              />
+            )}
+            {snap && tab === 'covenants' && (
+              <CovenantsPanel
+                nodes={snap.nodes}
+                covenants={snap.covenants}
+                busy={busy}
+                onCreate={(payload) =>
+                  wrap(async () => {
+                    const cov = await labApi.createCovenant(payload);
+                    notify(`Covenant '${cov.title}' woven into superposition.`, 'ok');
+                  })
+                }
+                onResolve={(id, rainfallMm) =>
+                  wrap(async () => {
+                    const cov = await labApi.resolveCovenant(id, rainfallMm);
+                    notify(cov.outcome ?? `Covenant resolved: ${cov.state}`, cov.state === 'payout' ? 'ok' : 'info');
                   })
                 }
               />
@@ -567,6 +637,19 @@ export default function App() {
           </button>
         </div>
       )}
+      <QrcWalletModal
+        open={qrcOpen}
+        locked={qrcLocked}
+        onClose={() => setQrcOpen(false)}
+        onToggleLock={(next) => {
+          setQrcLocked(next);
+          if (next) setQrcSig(null);
+        }}
+        onUnlock={(sig) => {
+          setQrcSig(sig);
+          notify('QRC Wallet bio-synced locally. Transfers authorized.', 'ok');
+        }}
+      />
     </div>
   );
 }
