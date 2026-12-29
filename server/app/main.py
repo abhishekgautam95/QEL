@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import load_config
@@ -74,6 +75,21 @@ def health() -> dict[str, str | int]:
 @app.get("/api/snapshot", response_model=LabSnapshot)
 def get_snapshot() -> LabSnapshot:
     return engine.snapshot()
+
+
+@app.get("/api/export")
+def export_report() -> JSONResponse:
+    snap = engine.snapshot()
+    payload = {
+        "schema": "qel-lab-report/v1",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "audit": engine.audit_chain().model_dump(),
+        "snapshot": snap.model_dump(),
+    }
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition": 'attachment; filename="qel-lab-report.json"'},
+    )
 
 
 @app.post("/api/channels", status_code=201)

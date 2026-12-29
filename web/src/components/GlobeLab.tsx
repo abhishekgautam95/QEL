@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { FileText, Gem, Key, ShieldAlert } from 'lucide-react';
+import { Compass, FileText, Gem, Key, Pause, Play, ShieldAlert } from 'lucide-react';
 import { HubNode, QuantumAsset, QuantumChannel } from '../types';
 
 interface ProjectedHub {
@@ -68,9 +68,11 @@ export function GlobeLab({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [projected, setProjected] = useState<ProjectedHub[]>([]);
   const [wave, setWave] = useState<{ color: string; key: number } | null>(null);
+  const [autoRotate, setAutoRotate] = useState(true);
 
   const nodesRef = useRef(nodes);
   const eveRef = useRef(eveMode);
+  const autoRotateRef = useRef(autoRotate);
   const globeGroupRef = useRef<THREE.Group | null>(null);
   const arcsGroupRef = useRef<THREE.Group | null>(null);
   const hubMeshesRef = useRef<Map<string, THREE.Mesh>>(new Map());
@@ -78,6 +80,7 @@ export function GlobeLab({
 
   nodesRef.current = nodes;
   eveRef.current = eveMode;
+  autoRotateRef.current = autoRotate;
 
   useEffect(() => {
     const container = wrapRef.current;
@@ -219,13 +222,12 @@ export function GlobeLab({
     syncHubs();
 
     let dragging = false;
-    let autoSpin = true;
     let lx = 0;
     let ly = 0;
 
     const down = (e: PointerEvent) => {
       dragging = true;
-      autoSpin = false;
+      setAutoRotate(false);
       lx = e.clientX;
       ly = e.clientY;
     };
@@ -263,7 +265,7 @@ export function GlobeLab({
     const tick = (t: number) => {
       raf = requestAnimationFrame(tick);
       syncHubs();
-      if (autoSpin && !dragging) globeGroup.rotation.y += 0.0011;
+      if (autoRotateRef.current && !dragging) globeGroup.rotation.y += 0.0011;
       stars.rotation.y += 0.00014;
       ring1.rotation.z += 0.0008;
 
@@ -403,8 +405,25 @@ export function GlobeLab({
   }
   const activeAsset = assets.find((a) => a.id === selectedAssetId) ?? null;
 
+  const resetCamera = () => {
+    if (globeGroupRef.current) {
+      globeGroupRef.current.rotation.y = 0.85;
+      globeGroupRef.current.rotation.x = 0.3;
+    }
+    setAutoRotate(true);
+  };
+
   return (
     <div ref={wrapRef} className="relative flex-1 min-h-[380px] overflow-hidden lab-bg select-none">
+      {/* Subtle viewfinder ring overlay */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="w-[74vmin] max-w-[520px] aspect-square rounded-full border border-slate-500/[0.08]" />
+      </div>
+
+      {/* Corner reticles */}
+      <span className="pointer-events-none absolute top-3 left-3 w-3 h-3 border-t border-l border-cyan-400/35" />
+      <span className="pointer-events-none absolute top-3 right-3 w-3 h-3 border-t border-r border-cyan-400/35" />
+
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing" />
 
       {wave && (
@@ -488,57 +507,99 @@ export function GlobeLab({
         );
       })}
 
-      {/* Legend */}
-      <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap gap-1.5 text-[10px] font-mono">
-        <span className="px-2 py-1 rounded bg-slate-950/75 border border-slate-800 text-slate-300 backdrop-blur">
-          Drag globe to orbit
-        </span>
-        <span className="px-2 py-1 rounded bg-amber-950/65 border border-amber-500/35 text-amber-200 backdrop-blur">
-          ● Superposed
-        </span>
-        <span className="px-2 py-1 rounded bg-emerald-950/65 border border-emerald-500/35 text-emerald-200 backdrop-blur">
-          ● Settled
-        </span>
-        <span className="px-2 py-1 rounded bg-rose-950/65 border border-rose-500/35 text-rose-200 backdrop-blur">
-          ● Void / Eve
-        </span>
+      {/* Refined top-left telemetry & legend */}
+      <div className="pointer-events-none absolute top-4 left-4 flex flex-col gap-2">
+        <div className="glass-pill rounded-lg px-2.5 py-1.5 flex items-center gap-3 text-[10px] font-mono text-slate-300">
+          <span>
+            <strong className="text-slate-100">{nodes.length}</strong> hubs
+          </span>
+          <span className="h-3 w-px bg-slate-700/80" />
+          <span>
+            <strong className="text-slate-100">{(nodes.length * (nodes.length - 1)) / 2}</strong> links
+          </span>
+          <span className="h-3 w-px bg-slate-700/80" />
+          <span className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Sup
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> OK
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-400" /> Void
+          </span>
+        </div>
       </div>
 
-      {eveMode && (
-        <div className="pointer-events-none absolute top-3 right-3 px-3 py-1 rounded-md bg-rose-950/90 border border-rose-400 text-rose-100 text-[10px] font-mono uppercase tracking-wider flex items-center gap-1.5 shadow-lg">
-          <ShieldAlert size={13} className="animate-pulse" /> Eve Intercept Mode
-        </div>
-      )}
+      {/* Top-right viewport controls */}
+      <div className="absolute top-4 right-4 flex items-center gap-1.5">
+        {eveMode && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-rose-950/90 border border-rose-400/70 text-rose-100 text-[10px] font-mono uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-rose-950/60">
+            <ShieldAlert size={12} className="animate-pulse" /> Eve Active
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setAutoRotate((v) => !v)}
+          className="glass-pill p-1.5 rounded-lg text-slate-300 hover:text-cyan-200 hover:border-cyan-400/40 transition-colors"
+          title={autoRotate ? 'Pause orbit' : 'Resume orbit'}
+          aria-label={autoRotate ? 'Pause orbit' : 'Resume orbit'}
+        >
+          {autoRotate ? <Pause size={13} /> : <Play size={13} />}
+        </button>
+        <button
+          type="button"
+          onClick={resetCamera}
+          className="glass-pill p-1.5 rounded-lg text-slate-300 hover:text-cyan-200 hover:border-cyan-400/40 transition-colors"
+          title="Reset camera angle"
+          aria-label="Reset camera angle"
+        >
+          <Compass size={13} />
+        </button>
+      </div>
 
-      {/* Hub balance cards */}
-      <div className="absolute bottom-3 left-3 right-3 flex flex-col gap-2 pointer-events-none">
+      {/* Hub balance dock */}
+      <div className="absolute bottom-3.5 left-3.5 right-3.5 flex flex-col gap-2 pointer-events-none">
         {activeAsset && (
-          <div className="pointer-events-auto self-center px-3 py-1 rounded-full bg-slate-950/90 border border-amber-400/60 text-[11px] font-mono text-amber-200 flex items-center gap-2 backdrop-blur">
+          <div className="pointer-events-auto self-center px-3.5 py-1.5 rounded-full glass-panel border-amber-400/50 text-[11px] font-mono text-amber-200 flex items-center gap-2.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
             <span>
-              <strong>{activeAsset.name}</strong> selected — click another hub to{' '}
-              {eveMode ? 'simulate Eve interception' : 'create a Bell-pair channel'}.
+              <strong>{activeAsset.name}</strong> selected — click any target hub to{' '}
+              {eveMode ? 'simulate Eve interception' : 'entangle transfer'}
             </span>
-            <button type="button" onClick={() => onSelectAsset(null)} className="underline text-slate-400 hover:text-white">
-              Cancel
+            <button
+              type="button"
+              onClick={() => onSelectAsset(null)}
+              className="text-slate-400 hover:text-white underline text-[10px]"
+            >
+              Esc
             </button>
           </div>
         )}
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-2 pointer-events-auto">
-          {nodes.map((n) => (
-            <div
-              key={n.id}
-              className="px-2.5 py-2 rounded-lg bg-slate-950/80 border border-slate-800/90 backdrop-blur flex items-center justify-between gap-2"
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-slate-100 truncate">{n.city}</div>
-                <div className="text-[9px] font-mono text-slate-400 truncate">{n.role}</div>
+          {nodes.slice(0, 8).map((n) => {
+            const heldCount = (assetsByNode.get(n.id) ?? []).length;
+            return (
+              <div
+                key={n.id}
+                className="glass-panel px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors hover:border-cyan-400/35"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-semibold text-slate-100 truncate flex items-center gap-1.5">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${eveMode ? 'bg-rose-400' : 'bg-cyan-400'}`} />
+                    {n.city}
+                  </div>
+                  <div className="text-[9.5px] font-mono text-slate-400 truncate mt-0.5">
+                    {n.role}
+                    {heldCount > 0 && <span className="text-amber-300/90 ml-1">· {heldCount} asset</span>}
+                  </div>
+                </div>
+                <div className="text-right font-mono tabular-nums shrink-0">
+                  <div className="text-xs font-bold text-cyan-200">{n.balance.toFixed(0)}</div>
+                  <div className="text-[8px] text-slate-500 uppercase tracking-wider">Q-Coins</div>
+                </div>
               </div>
-              <div className="text-right font-mono tabular-nums shrink-0">
-                <div className="text-xs font-bold text-sky-300">{n.balance.toFixed(0)}</div>
-                <div className="text-[8px] text-slate-500 uppercase">Q-Coins</div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

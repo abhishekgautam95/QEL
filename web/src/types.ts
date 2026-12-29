@@ -132,6 +132,8 @@ export interface ChshResult {
   recipient_id: string;
   distance_km: number;
   use_repeaters: boolean;
+  repeater_path: string[];
+  repeater_swaps: number;
   theta_deg: number;
   shots_per_setting: number;
   depolarizing_p: number;
@@ -157,6 +159,9 @@ export interface LinkNoiseInfo {
   noise_repeater_p: number;
   max_s_direct: number;
   max_s_repeater: number;
+  repeater_path: string[];
+  repeater_swaps: number;
+  repeater_distance_km: number;
 }
 
 export interface LabMetrics {

@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { BarChart3, Globe2, Plus, Trash2 } from 'lucide-react';
+import { BarChart3, Download, Globe2, Plus, Trash2 } from 'lucide-react';
 import { Bb84Session, ChshResult, HubNode, LabMetrics } from '../types';
 
 interface AnalyticsPanelProps {
@@ -69,9 +69,14 @@ export function AnalyticsPanel({
           <h2 className="text-xs font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-1.5">
             <BarChart3 size={14} /> Collapse Distribution
           </h2>
-          <span className="text-[10px] font-mono text-slate-400 tabular-nums">
-            {metrics.total_channels} channel(s)
-          </span>
+          <a
+            href="/api/export"
+            download="qel-lab-report.json"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-mono text-sky-200 flex items-center gap-1 transition-colors"
+            title="Download full reproducible JSON lab report"
+          >
+            <Download size={11} /> Export JSON
+          </a>
         </div>
 
         <div className="h-3 rounded-full bg-slate-950 border border-slate-800 overflow-hidden flex">

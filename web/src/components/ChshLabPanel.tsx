@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { FlaskConical, ShieldAlert, ShieldCheck, Waves } from 'lucide-react';
 import { ChshResult, HubNode, LinkNoiseInfo } from '../types';
+import { BlochSphereSvg } from './BlochSphereSvg';
 import { QuantumCircuitSvg } from './QuantumCircuitSvg';
 
 interface ChshLabPanelProps {
@@ -114,10 +115,19 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
           </label>
         </div>
 
-        {/* Live quantum circuit diagram */}
-        <div className="rounded-lg bg-slate-950/90 border border-slate-800 px-2 py-2">
-          <QuantumCircuitSvg thetaDeg={thetaDeg} noiseP={activeNoiseP} showChshBasis />
+        {/* Live quantum circuit + reduced Bloch sphere */}
+        <div className="rounded-lg bg-slate-950/90 border border-slate-800 px-2 py-2 flex items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <QuantumCircuitSvg thetaDeg={thetaDeg} noiseP={activeNoiseP} showChshBasis />
+          </div>
+          <BlochSphereSvg thetaDeg={thetaDeg} noiseP={activeNoiseP} />
         </div>
+        {link && useRepeaters && !overrideNoise && link.repeater_swaps > 0 && (
+          <div className="text-[10px] font-mono text-emerald-300 bg-emerald-950/25 border border-emerald-500/30 rounded px-2.5 py-1">
+            Swap route ({link.repeater_swaps} BSM):{' '}
+            {link.repeater_path.map((id) => byId.get(id)?.city ?? id).join(' → ')}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <label className="text-[10px] font-mono text-slate-400 flex flex-col gap-1">

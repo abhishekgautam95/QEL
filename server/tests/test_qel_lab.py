@@ -12,6 +12,7 @@ from app.db import LabDB
 from app.engine import LabError, QELLabEngine
 from app.quantum import (
     distance_to_depolarizing_p,
+    find_repeater_path,
     haversine_km,
     prepare_entangled_state,
     run_chsh_experiment,
@@ -259,5 +260,34 @@ def test_dynamic_hub_topology(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             ok_del = client.delete("/api/nodes/singapore")
             assert ok_del.status_code == 200
             assert len(client.get("/api/network/links").json()) == 6
+    finally:
+        test_db.close()
+
+
+def test_repeater_pathfinding_and_export_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sample_nodes = [
+        {"id": "delhi", "lat": 28.6139, "lon": 77.2090},
+        {"id": "zurich", "lat": 47.3769, "lon": 8.5417},
+        {"id": "san-francisco", "lat": 37.7749, "lon": -122.4194},
+        {"id": "tokyo", "lat": 35.6762, "lon": 139.6503},
+    ]
+    route = find_repeater_path(sample_nodes, "delhi", "san-francisco")
+    assert route["path"][0] == "delhi"
+    assert route["path"][-1] == "san-francisco"
+    assert 0.0 < route["depolarizing_p"] < 0.35
+
+    test_db = LabDB(tmp_path / "export.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2)
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+    try:
+        with TestClient(server_main.app) as client:
+            r = client.get("/api/export")
+            assert r.status_code == 200
+            assert "attachment" in r.headers.get("content-disposition", "")
+            data = r.json()
+            assert data["schema"] == "qel-lab-report/v1"
+            assert data["audit"]["valid"] is True
+            assert len(data["snapshot"]["nodes"]) == 4
     finally:
         test_db.close()

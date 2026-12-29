@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Atom, CheckCircle2, Eye, Pickaxe, ShieldAlert, XCircle } from 'lucide-react';
 import { Bb84Session, HubNode, LinkNoiseInfo, MeasurementMode, QuantumAsset, QuantumChannel } from '../types';
+import { BlochSphereSvg } from './BlochSphereSvg';
 import { QuantumCircuitSvg } from './QuantumCircuitSvg';
 
 interface ChannelsPanelProps {
@@ -220,11 +221,19 @@ export function ChannelsPanel({
               P(00)={(p00 * 100).toFixed(0)}% · C={concurrence.toFixed(2)}
             </span>
           </div>
-          <QuantumCircuitSvg thetaDeg={thetaDeg} noiseP={noiseP} />
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <QuantumCircuitSvg thetaDeg={thetaDeg} noiseP={noiseP} />
+            </div>
+            <BlochSphereSvg thetaDeg={thetaDeg} noiseP={noiseP} />
+          </div>
           {linkInfo && (
-            <div className="text-[9.5px] font-mono text-slate-400 flex items-center justify-between">
+            <div className="text-[9.5px] font-mono text-slate-400 flex flex-wrap items-center justify-between gap-1">
               <span>
-                Link: {linkInfo.distance_km.toFixed(0)} km · noise p={noiseP.toFixed(2)}
+                {useRepeaters && linkInfo.repeater_swaps > 0
+                  ? `Swap: ${linkInfo.repeater_path.map((id) => byId.get(id)?.city ?? id).join(' → ')}`
+                  : `Link: ${linkInfo.distance_km.toFixed(0)} km`}{' '}
+                · p={noiseP.toFixed(2)}
               </span>
               <span className={chshS > 2.0 ? 'text-emerald-300' : 'text-amber-300'}>
                 {chshS > 2.0 ? 'Bell-capable' : 'Enable repeaters for S>2'}

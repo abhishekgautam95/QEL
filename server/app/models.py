@@ -139,6 +139,8 @@ class ChshResult(BaseModel):
     recipient_id: str
     distance_km: float
     use_repeaters: bool
+    repeater_path: list[str] = Field(default_factory=list)
+    repeater_swaps: int = 0
     theta_deg: float
     shots_per_setting: int
     depolarizing_p: float
@@ -164,6 +166,9 @@ class LinkNoiseInfo(BaseModel):
     noise_repeater_p: float
     max_s_direct: float
     max_s_repeater: float
+    repeater_path: list[str]
+    repeater_swaps: int
+    repeater_distance_km: float
 
 
 class ChshRequest(BaseModel):

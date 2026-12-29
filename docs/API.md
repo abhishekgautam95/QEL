@@ -20,6 +20,9 @@ curl http://127.0.0.1:8000/api/health
 ### `GET /api/snapshot`
 Returns the full `LabSnapshot` (`nodes`, `assets`, `channels`, `blocks`, `pending_txs`, `bb84_sessions`, `chsh_runs`, `links`, `events`, `metrics`).
 
+### `GET /api/export`
+Downloads a complete, timestamped JSON lab report (`qel-lab-report.json`, schema `qel-lab-report/v1`) including the chain integrity audit and full snapshot.
+
 ### `POST /api/reset`
 Resets SQLite state back to genesis (4 core hubs, 3 anchored assets, empty Block #1) and broadcasts `reset` on `/ws`.
 

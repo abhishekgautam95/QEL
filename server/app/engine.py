@@ -32,6 +32,7 @@ from .models import (
 )
 from .quantum import (
     distance_to_depolarizing_p,
+    find_repeater_path,
     haversine_km,
     measure_entangled_state,
     prepare_entangled_state,
@@ -485,6 +486,7 @@ class QELLabEngine:
             return self._to_bb84(row)
 
     def _compute_links(self, nodes: list[HubNode]) -> list[LinkNoiseInfo]:
+        raw_nodes = [n.model_dump() for n in nodes]
         links: list[LinkNoiseInfo] = []
         for i in range(len(nodes)):
             for j in range(i + 1, len(nodes)):
@@ -492,7 +494,8 @@ class QELLabEngine:
                 b = nodes[j]
                 dist = haversine_km(a.lat, a.lon, b.lat, b.lon)
                 p_direct = distance_to_depolarizing_p(dist, use_repeaters=False)
-                p_rep = distance_to_depolarizing_p(dist, use_repeaters=True)
+                route = find_repeater_path(raw_nodes, a.id, b.id)
+                p_rep = route["depolarizing_p"]
                 s_direct = prepare_entangled_state(90.0, depolarizing_p=p_direct).chsh_s
                 s_rep = prepare_entangled_state(90.0, depolarizing_p=p_rep).chsh_s
                 links.append(
@@ -504,6 +507,9 @@ class QELLabEngine:
                         noise_repeater_p=round(p_rep, 4),
                         max_s_direct=round(s_direct, 4),
                         max_s_repeater=round(s_rep, 4),
+                        repeater_path=route["path"],
+                        repeater_swaps=route["swaps"],
+                        repeater_distance_km=route["total_distance_km"],
                     )
                 )
         return links
@@ -526,11 +532,17 @@ class QELLabEngine:
             if not sender or not recipient:
                 raise LabError("Unknown quantum hub node.", status_code=404)
 
+            all_nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes ORDER BY id ASC").fetchall()]
+            route = find_repeater_path(all_nodes, sender_id, recipient_id)
             dist_km = haversine_km(sender["lat"], sender["lon"], recipient["lat"], recipient["lon"])
             noise_p = (
                 float(manual_noise_p)
                 if manual_noise_p is not None
-                else distance_to_depolarizing_p(dist_km, use_repeaters=use_repeaters)
+                else (
+                    route["depolarizing_p"]
+                    if use_repeaters
+                    else distance_to_depolarizing_p(dist_km, use_repeaters=False)
+                )
             )
             res = run_chsh_experiment(
                 theta_deg=theta_deg,
@@ -543,8 +555,10 @@ class QELLabEngine:
                 "run_id": run_id,
                 "sender_id": sender_id,
                 "recipient_id": recipient_id,
-                "distance_km": round(dist_km, 1),
+                "distance_km": route["total_distance_km"] if use_repeaters else round(dist_km, 1),
                 "use_repeaters": use_repeaters,
+                "repeater_path": route["path"] if use_repeaters else [sender_id, recipient_id],
+                "repeater_swaps": route["swaps"] if use_repeaters else 0,
                 "created_at": now,
                 **res,
             }

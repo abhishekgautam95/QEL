@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  CheckCircle2,
   ChevronDown,
   FlaskConical,
   KeyRound,
@@ -11,8 +12,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Terminal,
-  Wifi,
-  WifiOff,
+  X,
 } from 'lucide-react';
 import { connectLabSocket, labApi } from './lib/api';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
@@ -38,6 +38,7 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'warn' | 'err' | 'info' } | null>(null);
   const [pulseKey, setPulseKey] = useState<{ id: number; tone: 'quantum' | 'ok' | 'warn' | 'eve' } | null>(null);
   const seq = useRef(0);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const notify = (text: string, tone: 'ok' | 'warn' | 'err' | 'info' = 'info') => setToast({ text, tone });
   const pulse = (tone: 'quantum' | 'ok' | 'warn' | 'eve') => {
@@ -50,6 +51,38 @@ export default function App() {
     const t = window.setTimeout(() => setToast(null), 4200);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  // Keyboard shortcuts (1-6 tabs, E Eve mode, Esc close/deselect)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.key === 'Escape') {
+        setScenariosOpen(false);
+        setSelectedAssetId(null);
+      } else if (e.key === '1') setTab('channels');
+      else if (e.key === '2') setTab('chsh');
+      else if (e.key === '3') setTab('bb84');
+      else if (e.key === '4') setTab('ledger');
+      else if (e.key === '5') setTab('stats');
+      else if (e.key === '6') setTab('log');
+      else if (e.key.toLowerCase() === 'e') setEveMode((v) => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Close scenarios popover on outside click
+  useEffect(() => {
+    if (!scenariosOpen) return;
+    const onClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setScenariosOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onClick);
+    return () => window.removeEventListener('mousedown', onClick);
+  }, [scenariosOpen]);
 
   useEffect(() => {
     labApi
@@ -181,68 +214,87 @@ export default function App() {
   const m = snap?.metrics;
 
   return (
-    <div className="flex flex-col h-screen bg-[#020617] text-slate-100 overflow-hidden">
-      <header className="shrink-0 px-4 py-2.5 border-b border-slate-800 bg-slate-950/90 backdrop-blur flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-500/25 to-indigo-500/25 border border-sky-400/40 flex items-center justify-center font-mono font-bold text-xs text-sky-300">
+    <div className="flex flex-col h-screen bg-[#050810] text-slate-100 overflow-hidden">
+      <header className="shrink-0 px-4 py-2.5 border-b border-slate-800/80 bg-[#070b16]/90 backdrop-blur-xl flex flex-wrap items-center justify-between gap-2.5 relative z-30">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500/20 to-indigo-500/25 border border-cyan-400/35 shadow-[0_0_20px_rgba(34,211,238,0.18)] flex items-center justify-center font-mono font-bold text-xs text-cyan-200">
             Φ+
           </div>
           <div>
-            <h1 className="text-sm sm:text-base font-bold tracking-tight leading-none">
-              QEL Lab <span className="font-mono text-[11px] font-medium text-sky-400">v3</span>
-            </h1>
-            <p className="text-[10px] font-mono text-slate-400 mt-0.5">
-              Bell-State · BB84 QKD · Verifiable Merkle PoW Ledger
+            <div className="flex items-center gap-2 leading-none">
+              <h1 className="text-[15px] font-semibold tracking-tight text-white">QEL Lab</h1>
+              <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 font-mono text-[9.5px] font-medium text-cyan-300">
+                v3.1
+              </span>
+            </div>
+            <p className="text-[10px] font-mono text-slate-400 mt-1">
+              Bell-State · CHSH · BB84 QKD · Merkle PoW Ledger
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
           <span
-            className={`px-2 py-1 rounded-full border flex items-center gap-1 ${
+            className={`px-2.5 py-1 rounded-full border flex items-center gap-1.5 ${
               online
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
             }`}
           >
-            {online ? <Wifi size={10} /> : <WifiOff size={10} />}
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
+              }`}
+            />
             {online ? 'LIVE' : 'OFFLINE'}
           </span>
           {m && (
             <>
-              <span className="px-2 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-200 flex items-center gap-1 tabular-nums">
-                {m.chain_valid ? <ShieldCheck size={10} /> : <ShieldAlert size={10} />}
-                Blocks: {m.chain_length}
+              <span className="glass-pill px-2.5 py-1 rounded-full text-slate-200 flex items-center gap-1.5 tabular-nums">
+                {m.chain_valid ? (
+                  <ShieldCheck size={11} className="text-emerald-400" />
+                ) : (
+                  <ShieldAlert size={11} className="text-rose-400" />
+                )}
+                <span className="text-slate-400">Blk</span> {m.chain_length}
               </span>
-              <span className="hidden md:inline-flex px-2 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-200 tabular-nums">
-                Superposed: {m.superposed_channels}
+              <span className="hidden md:inline-flex glass-pill px-2.5 py-1 rounded-full text-amber-200 tabular-nums items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                {m.superposed_channels} superposed
               </span>
-              <span className="hidden md:inline-flex px-2 py-1 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-200 tabular-nums">
-                Eve alerts: {m.intercepted_channels + m.bb84_compromised}
-              </span>
+              {m.intercepted_channels + m.bb84_compromised > 0 && (
+                <span className="hidden md:inline-flex px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-200 tabular-nums">
+                  {m.intercepted_channels + m.bb84_compromised} Eve alert
+                  {m.intercepted_channels + m.bb84_compromised > 1 ? 's' : ''}
+                </span>
+              )}
             </>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 relative">
-          <div className="relative">
+          <div className="relative" ref={menuRef}>
             <button
               type="button"
               disabled={busy}
               onClick={() => setScenariosOpen((v) => !v)}
-              className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[11px] font-mono flex items-center gap-1 disabled:opacity-40"
+              className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-100 text-[11px] font-medium flex items-center gap-1.5 transition-colors disabled:opacity-40"
             >
-              <Play size={12} /> <span className="hidden sm:inline">Scenarios</span>
-              <ChevronDown size={11} />
+              <Play size={12} className="text-cyan-300" />
+              <span className="hidden sm:inline">Scenarios</span>
+              <ChevronDown size={12} className={`transition-transform ${scenariosOpen ? 'rotate-180' : ''}`} />
             </button>
             {scenariosOpen && (
-              <div className="absolute right-0 mt-1.5 w-64 rounded-xl bg-slate-950/95 border border-slate-700 shadow-2xl backdrop-blur-xl z-40 p-1.5 space-y-1 text-left">
+              <div className="absolute right-0 mt-2 w-72 rounded-xl glass-panel border-slate-700/80 z-40 p-1.5 space-y-0.5 text-left animate-panel">
+                <div className="px-2.5 py-1 text-[9.5px] font-mono uppercase tracking-wider text-slate-500">
+                  Guided Experiments
+                </div>
                 {[
-                  ['bell_transfer', 'Secure Bell Transfer', 'BB84 → Bell channel → PoW → Born'],
-                  ['eve_bb84', 'Eve Intercept Attack', 'Tokyo ↔ SF BB84 with Eve ON'],
-                  ['repeater_compare', 'Direct vs Repeater CHSH', 'Delhi ↔ SF noise recovery'],
-                  ['tamper_audit', 'Merkle Tamper Audit', 'Forged +9999 Q block clone test'],
-                ].map(([id, title, sub]) => (
+                  ['bell_transfer', 'Secure Bell Transfer', 'BB84 → Bell channel → PoW → Born', 'text-cyan-300'],
+                  ['eve_bb84', 'Eve Intercept Attack', 'Tokyo ↔ SF BB84 with Eve enabled', 'text-rose-300'],
+                  ['repeater_compare', 'Direct vs Repeater CHSH', 'Delhi ↔ SF multi-hop swap test', 'text-emerald-300'],
+                  ['tamper_audit', 'Merkle Tamper Audit', 'Forged +9999 Q clone verification', 'text-amber-300'],
+                ].map(([id, title, sub, color]) => (
                   <button
                     key={id}
                     type="button"
@@ -251,10 +303,10 @@ export default function App() {
                         id as 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit'
                       )
                     }
-                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-800/90 transition-colors"
+                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/[0.06] transition-colors"
                   >
-                    <div className="text-[11px] font-mono font-semibold text-sky-200">{title}</div>
-                    <div className="text-[9.5px] font-mono text-slate-400">{sub}</div>
+                    <div className={`text-[12px] font-medium ${color}`}>{title}</div>
+                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">{sub}</div>
                   </button>
                 ))}
               </div>
@@ -263,13 +315,14 @@ export default function App() {
           <button
             type="button"
             onClick={() => setEveMode((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-mono flex items-center gap-1 transition-all ${
+            title="Toggle Eve Mode (shortcut: E)"
+            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-all ${
               eveMode
-                ? 'bg-rose-600 border-rose-300 text-white'
-                : 'bg-slate-900 border-slate-700 text-rose-300 hover:border-rose-400'
+                ? 'bg-rose-600 border-rose-300/80 text-white shadow-[0_0_20px_rgba(244,63,94,0.35)]'
+                : 'glass-pill text-rose-300 hover:border-rose-400/50 hover:text-rose-200'
             }`}
           >
-            <ShieldAlert size={12} /> <span className="hidden sm:inline">{eveMode ? 'Eve ON' : 'Eve Mode'}</span>
+            <ShieldAlert size={12} /> <span className="hidden sm:inline">{eveMode ? 'Eve ON' : 'Eve'}</span>
           </button>
           <button
             type="button"
@@ -283,7 +336,7 @@ export default function App() {
                 notify('Lab reset to genesis state.', 'info');
               })
             }
-            className="p-1.5 rounded-lg border bg-slate-900 border-slate-700 text-slate-300 hover:text-amber-200 hover:border-amber-400 disabled:opacity-40"
+            className="glass-pill p-1.5 rounded-lg text-slate-300 hover:text-amber-200 hover:border-amber-400/40 transition-colors disabled:opacity-40"
             title="Reset Lab"
             aria-label="Reset Lab"
           >
@@ -312,34 +365,41 @@ export default function App() {
           )}
         </section>
 
-        <section className="lg:w-[46%] xl:w-[43%] flex flex-col min-h-0 p-3 gap-2.5 bg-slate-950/60">
-          <div className="grid grid-cols-6 gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-800 shrink-0">
+        <section className="lg:w-[46%] xl:w-[43%] flex flex-col min-h-0 p-3.5 gap-3 bg-[#060a14]/90">
+          <div className="grid grid-cols-6 gap-1 p-1 rounded-xl glass-panel shrink-0">
             {(
               [
-                ['channels', 'Ch', Activity],
-                ['chsh', 'Bell', FlaskConical],
-                ['bb84', 'BB84', KeyRound],
-                ['ledger', 'Merkle', Layers],
-                ['stats', 'Stats', BarChart3],
-                ['log', 'Log', Terminal],
+                ['channels', 'Ch', Activity, m?.superposed_channels ?? 0, '1'],
+                ['chsh', 'Bell', FlaskConical, 0, '2'],
+                ['bb84', 'BB84', KeyRound, 0, '3'],
+                ['ledger', 'Merkle', Layers, m?.pending_txs ?? 0, '4'],
+                ['stats', 'Stats', BarChart3, 0, '5'],
+                ['log', 'Log', Terminal, 0, '6'],
               ] as const
-            ).map(([id, label, Icon]) => (
+            ).map(([id, label, Icon, badge, shortcut]) => (
               <button
                 key={id}
                 type="button"
+                title={`${label} (shortcut: ${shortcut})`}
                 onClick={() => setTab(id)}
-                className={`py-1.5 rounded-lg text-[11px] font-mono flex items-center justify-center gap-1 transition-colors ${
+                className={`relative py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition-all ${
                   tab === id
-                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-cyan-500/15 text-cyan-100 border border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent'
                 }`}
               >
-                <Icon size={12} /> {label}
+                <Icon size={12} className={tab === id ? 'text-cyan-300' : ''} />
+                <span>{label}</span>
+                {badge > 0 && (
+                  <span className="px-1 min-w-[14px] h-[14px] rounded-full bg-amber-500/25 text-amber-200 text-[9px] font-mono flex items-center justify-center">
+                    {badge}
+                  </span>
+                )}
               </button>
             ))}
           </div>
 
-          <div className="flex-1 min-h-0">
+          <div key={tab} className="flex-1 min-h-0 animate-panel">
             {snap && tab === 'channels' && (
               <ChannelsPanel
                 nodes={snap.nodes}
@@ -479,17 +539,32 @@ export default function App() {
 
       {toast && (
         <div
-          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-lg px-4 py-2 rounded-lg border font-mono text-xs shadow-2xl backdrop-blur ${
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-lg px-3.5 py-2 rounded-xl border text-xs font-medium shadow-2xl backdrop-blur-xl flex items-center gap-2 animate-toast ${
             toast.tone === 'err'
-              ? 'bg-rose-950/95 border-rose-400 text-rose-100'
+              ? 'bg-rose-950/90 border-rose-400/60 text-rose-100'
               : toast.tone === 'warn'
-                ? 'bg-amber-950/95 border-amber-400 text-amber-100'
+                ? 'bg-amber-950/90 border-amber-400/60 text-amber-100'
                 : toast.tone === 'ok'
-                  ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100'
-                  : 'bg-slate-900/95 border-sky-400/50 text-sky-100'
+                  ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-100'
+                  : 'glass-panel border-cyan-400/40 text-cyan-100'
           }`}
         >
-          {toast.text}
+          {toast.tone === 'err' ? (
+            <ShieldAlert size={14} className="shrink-0 text-rose-300" />
+          ) : toast.tone === 'ok' ? (
+            <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
+          ) : (
+            <Activity size={14} className="shrink-0 text-cyan-300" />
+          )}
+          <span className="leading-snug">{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="ml-1 text-slate-400 hover:text-white shrink-0"
+            aria-label="Dismiss notification"
+          >
+            <X size={13} />
+          </button>
         </div>
       )}
     </div>

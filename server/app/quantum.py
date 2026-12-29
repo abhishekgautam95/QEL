@@ -47,6 +47,92 @@ def distance_to_depolarizing_p(distance_km: float, use_repeaters: bool = False) 
     return min(0.95, max(0.0, p))
 
 
+def find_repeater_path(
+    nodes: list[dict],
+    source_id: str,
+    target_id: str,
+    bsm_swap_fidelity: float = 0.985,
+) -> dict:
+    """Compute highest-visibility multi-hop entanglement swapping route via Dijkstra.
+
+    Single-hop direct links use unrepeated attenuation (L=28,000 km).
+    Multi-hop paths through intermediate Bell-state measurement (BSM) swap stations
+    use regenerated hop length (L=112,000 km) multiplied by BSM swap fidelity per swap.
+    """
+    node_map = {n["id"]: n for n in nodes}
+    if source_id not in node_map or target_id not in node_map or source_id == target_id:
+        return {
+            "path": [source_id, target_id],
+            "hops": 1,
+            "swaps": 0,
+            "total_distance_km": 0.0,
+            "visibility": 1.0,
+            "depolarizing_p": 0.0,
+        }
+
+    # Maximize visibility <=> minimize -log(edge_visibility)
+    import heapq
+
+    eff_len = UNREPEATED_LENGTH_KM * REPEATER_ATTENUATION_FACTOR
+    # Edge cost = hop distance / eff_len + (-log(bsm_swap_fidelity)) when entering next node
+    swap_penalty = -math.log(max(0.5, min(1.0, bsm_swap_fidelity)))
+    dist: dict[str, float] = {source_id: 0.0}
+    prev: dict[str, str | None] = {source_id: None}
+    pq: list[tuple[float, str]] = [(0.0, source_id)]
+
+    while pq:
+        cost, u = heapq.heappop(pq)
+        if u == target_id:
+            break
+        if cost > dist.get(u, float("inf")):
+            continue
+        nu = node_map[u]
+        for v, nv in node_map.items():
+            if v == u:
+                continue
+            d_km = haversine_km(nu["lat"], nu["lon"], nv["lat"], nv["lon"])
+            # Discourage absurdly long hops via swap penalty only for intermediate stops
+            edge_cost = (d_km / eff_len) + (0.0 if v == target_id else swap_penalty)
+            cand = cost + edge_cost
+            if cand < dist.get(v, float("inf")):
+                dist[v] = cand
+                prev[v] = u
+                heapq.heappush(pq, (cand, v))
+
+    # Reconstruct path
+    path: list[str] = []
+    cur: str | None = target_id
+    while cur is not None:
+        path.append(cur)
+        cur = prev.get(cur)
+    path.reverse()
+
+    if len(path) < 2:
+        path = [source_id, target_id]
+
+    total_km = 0.0
+    visibility = 1.0
+    for i in range(len(path) - 1):
+        a = node_map[path[i]]
+        b = node_map[path[i + 1]]
+        hop_km = haversine_km(a["lat"], a["lon"], b["lat"], b["lon"])
+        total_km += hop_km
+        visibility *= math.exp(-hop_km / eff_len)
+
+    swaps = max(0, len(path) - 2)
+    visibility *= bsm_swap_fidelity ** swaps
+    depolarizing_p = min(0.95, max(0.0, 1.0 - visibility))
+
+    return {
+        "path": path,
+        "hops": len(path) - 1,
+        "swaps": swaps,
+        "total_distance_km": round(total_km, 1),
+        "visibility": round(visibility, 4),
+        "depolarizing_p": round(depolarizing_p, 4),
+    }
+
+
 def _apply_single_qubit_gate_q0(
     state: list[complex],
     m00: complex,
@@ -114,7 +200,7 @@ def prepare_entangled_state(theta_deg: float, depolarizing_p: float = 0.0) -> En
     prob_00 = visibility * prob_00_pure + p * 0.25
     prob_11 = visibility * prob_11_pure + p * 0.25
     pure_concurrence = abs(2.0 * state[0] * state[3] - 2.0 * state[1] * state[2])
-    # Exact optimal Horodecki CHSH value for Werner-damped pure state: V * 2 * sqrt(1 + C^2)
+    # Optimal Horodecki CHSH value for Werner-damped pure state: V * 2 * sqrt(1 + C^2)
     chsh_s = visibility * 2.0 * math.sqrt(1.0 + pure_concurrence * pure_concurrence)
     eff_concurrence = max(0.0, (visibility * (1.0 + 2.0 * pure_concurrence) - 1.0) / 2.0)
 

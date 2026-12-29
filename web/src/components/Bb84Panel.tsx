@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { KeyRound, Radio, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Check, Copy, KeyRound, Radio, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { Bb84Session, HubNode } from '../types';
 
 interface Bb84PanelProps {
@@ -21,6 +21,7 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
   const [numQubits, setNumQubits] = useState(32);
   const [evePresent, setEvePresent] = useState(false);
   const [eveRate, setEveRate] = useState(1.0);
+  const [copied, setCopied] = useState(false);
 
   const latest = sessions[0] ?? null;
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -184,10 +185,26 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
           </div>
 
           {latest.key_fingerprint && (
-            <div className="rounded bg-slate-950/80 border border-emerald-500/30 px-2.5 py-1.5 text-[10px] font-mono">
-              <div className="text-slate-400">Sifted Key SHA-256 Fingerprint</div>
-              <div className="text-emerald-300 break-all">{latest.key_fingerprint}</div>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(latest.key_fingerprint!);
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              }}
+              className="w-full text-left rounded-lg bg-slate-950/80 border border-emerald-500/30 hover:border-emerald-400/60 px-2.5 py-2 text-[10px] font-mono flex items-center justify-between gap-2 transition-colors"
+              title="Click to copy sifted key fingerprint"
+            >
+              <div className="min-w-0">
+                <div className="text-slate-400">Sifted Key SHA-256 Fingerprint</div>
+                <div className="text-emerald-300 break-all mt-0.5">{latest.key_fingerprint}</div>
+              </div>
+              {copied ? (
+                <Check size={13} className="text-emerald-400 shrink-0" />
+              ) : (
+                <Copy size={13} className="text-slate-500 shrink-0" />
+              )}
+            </button>
           )}
 
           {/* Photon basis comparison strip */}

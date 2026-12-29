@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, FileKey2, Layers, Pickaxe, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Check, CheckCircle2, Copy, FileKey2, Layers, Pickaxe, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   BlockRecord,
   ChainAuditResponse,
@@ -34,7 +34,14 @@ export function LedgerPanel({
 }: LedgerPanelProps) {
   const [activeProof, setActiveProof] = useState<MerkleProofResponse | null>(null);
   const [tamperResult, setTamperResult] = useState<TamperSimulationResponse | null>(null);
+  const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const byId = new Map(nodes.map((n) => [n.id, n]));
+
+  const copyText = (value: string) => {
+    void navigator.clipboard?.writeText(value);
+    setCopiedHash(value);
+    window.setTimeout(() => setCopiedHash((prev) => (prev === value ? null : prev)), 1500);
+  };
 
   return (
     <div className="flex flex-col gap-3 h-full overflow-y-auto lab-scroll pr-1">
@@ -131,10 +138,38 @@ export function LedgerPanel({
             </span>
             <span className="text-[10px] text-slate-400 tabular-nums">nonce: {blk.nonce}</span>
           </div>
-          <div className="text-[9.5px] font-mono text-slate-400 space-y-0.5">
-            <div className="truncate">hash: <span className="text-slate-200">{blk.block_hash}</span></div>
-            <div className="truncate">merkle: <span className="text-indigo-300">{blk.merkle_root}</span></div>
-            <div className="truncate">prev: {blk.previous_hash}</div>
+          <div className="text-[9.5px] font-mono text-slate-400 space-y-1">
+            <button
+              type="button"
+              onClick={() => copyText(blk.block_hash)}
+              className="w-full text-left truncate flex items-center gap-1.5 hover:text-cyan-200 transition-colors"
+              title="Click to copy block hash"
+            >
+              {copiedHash === blk.block_hash ? (
+                <Check size={10} className="text-emerald-400 shrink-0" />
+              ) : (
+                <Copy size={10} className="text-slate-600 shrink-0" />
+              )}
+              <span className="truncate">
+                hash: <span className="text-slate-200">{blk.block_hash}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => copyText(blk.merkle_root)}
+              className="w-full text-left truncate flex items-center gap-1.5 hover:text-indigo-200 transition-colors"
+              title="Click to copy Merkle root"
+            >
+              {copiedHash === blk.merkle_root ? (
+                <Check size={10} className="text-emerald-400 shrink-0" />
+              ) : (
+                <Copy size={10} className="text-slate-600 shrink-0" />
+              )}
+              <span className="truncate">
+                merkle: <span className="text-indigo-300">{blk.merkle_root}</span>
+              </span>
+            </button>
+            <div className="truncate pl-4 text-slate-500">prev: {blk.previous_hash}</div>
           </div>
 
           {blk.transactions.length > 0 && (
