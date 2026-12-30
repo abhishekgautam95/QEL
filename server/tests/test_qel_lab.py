@@ -531,3 +531,68 @@ def test_etsi_qkd_014_and_multi_workspace_isolation(tmp_path: Path, monkeypatch:
         test_db.close()
         for ws_eng in list(server_main._workspaces.values()):
             ws_eng.db.close()
+
+
+def test_openqasm3_and_ciso_compliance_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "qasm_comp.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2, workspace_id="default")
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+
+    try:
+        with TestClient(server_main.app) as client:
+            qasm = client.get("/api/qasm/chsh?theta_deg=90")
+            assert qasm.status_code == 200
+            bundle = qasm.json()
+            assert len(bundle["circuits"]) == 4
+            assert "OPENQASM 3.0;" in bundle["combined_qasm3"]
+            assert "QuantumCircuit" in bundle["qiskit_script"]
+
+            rep_before = client.get("/api/compliance/report").json()
+            assert 50 <= rep_before["readiness_score"] <= 100
+            assert len(rep_before["corridors"]) == 6
+
+            md = client.get("/api/export/compliance.md")
+            assert md.status_code == 200
+            assert "Quantum-Readiness" in md.text
+    finally:
+        test_db.close()
+
+
+def test_python_sdk_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[2]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from sdk.qel_sdk import QELClient
+
+    test_db = LabDB(tmp_path / "sdk_default.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2, workspace_id="default")
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+    monkeypatch.setattr(server_main, "_workspaces", {})
+
+    try:
+        with TestClient(server_main.app) as raw_client:
+            sdk_client = QELClient(workspace="sdk-pilot-1", http_client=raw_client)
+
+            keys = sdk_client.etsi_enc_keys("sae-delhi", "sae-zurich", number=1)
+            assert len(keys["keys"]) == 1
+
+            settled = sdk_client.transfer_pqc("delhi", "san-francisco", amount=60.0, transport_mode="leo_satellite")
+            assert settled["channel"]["state"] == "confirmed"
+            assert settled["channel"]["pqc_sig_verified"] is True
+            assert settled["channel"]["qkd_auth_tag"] is not None
+
+            qasm = sdk_client.export_chsh_qasm(90.0)
+            assert qasm["ideal_s"] == pytest.approx(2.8284, abs=1e-3)
+
+            audit = sdk_client.compliance_report()
+            assert audit["workspace_id"] == "sdk-pilot-1"
+            assert audit["readiness_score"] >= 85
+            assert audit["readiness_tier"] == "TIER-1 QUANTUM-READY"
+    finally:
+        test_db.close()
+        for ws_eng in list(server_main._workspaces.values()):
+            ws_eng.db.close()

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .compliance import build_compliance_report, render_compliance_markdown
 from .config import load_config
 from .crypto import pqc_keygen, pqc_sign, pqc_verify
 from .db import LabDB
@@ -22,8 +23,10 @@ from .models import (
     Bb84Request,
     Bb84Session,
     ChainAuditResponse,
+    ChshQasmBundleResponse,
     ChshRequest,
     ChshResult,
+    ComplianceReportResponse,
     CreateChannelRequest,
     CreateCovenantRequest,
     CreateNodeRequest,
@@ -43,6 +46,8 @@ from .models import (
     TamperSimulationResponse,
     TransportMode,
 )
+
+from .qasm import generate_channel_qasm3, generate_chsh_qasm3_bundle
 
 cfg = load_config()
 db = LabDB(cfg.db_path)
@@ -278,6 +283,40 @@ def verify_pqc_signature(req: PqcVerifyRequest) -> dict[str, bool | str]:
 @app.post("/api/pqc/keygen")
 def generate_demo_pqc_key() -> dict[str, str]:
     return pqc_keygen()
+
+
+@app.get("/api/qasm/chsh", response_model=ChshQasmBundleResponse)
+def export_chsh_qasm(theta_deg: float = Query(default=90.0, ge=0.0, le=180.0)) -> ChshQasmBundleResponse:
+    return ChshQasmBundleResponse(**generate_chsh_qasm3_bundle(theta_deg))
+
+
+@app.get("/api/qasm/channel/{channel_id}")
+def export_channel_qasm(channel_id: str, request: Request) -> dict[str, str | float]:
+    snap = _req_engine(request).snapshot()
+    ch = next((c for c in snap.channels if c.channel_id == channel_id), None)
+    if ch is None:
+        raise HTTPException(status_code=404, detail="Quantum channel not found.")
+    return {
+        "channel_id": ch.channel_id,
+        "theta_deg": ch.theta_deg,
+        "qasm3": generate_channel_qasm3(ch.theta_deg, ch.channel_id),
+    }
+
+
+@app.get("/api/compliance/report", response_model=ComplianceReportResponse)
+def get_compliance_report(request: Request) -> ComplianceReportResponse:
+    return build_compliance_report(_req_engine(request).snapshot())
+
+
+@app.get("/api/export/compliance.md")
+def export_compliance_markdown(request: Request) -> Response:
+    rep = build_compliance_report(_req_engine(request).snapshot())
+    md = render_compliance_markdown(rep)
+    return Response(
+        content=md,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="qel-ciso-compliance-audit.md"'},
+    )
 
 
 @app.post("/api/channels", status_code=201)

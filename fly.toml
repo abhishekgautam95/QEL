@@ -1,0 +1,30 @@
+# Fly.io one-command production deployment (`fly launch --copy-config && fly deploy`)
+app = "qel-control-plane"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  QEL_HOST = "0.0.0.0"
+  QEL_PORT = "8000"
+  QEL_DB_PATH = "/app/data/qel_lab.db"
+  QEL_POW_DIFFICULTY = "2"
+
+[[mounts]]
+  source = "qel_data"
+  destination = "/app/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/health"

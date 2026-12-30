@@ -1,7 +1,9 @@
 import {
   Bb84Session,
   ChainAuditResponse,
+  ChshQasmBundleResponse,
   ChshResult,
+  ComplianceReportResponse,
   EtsiKeyContainerResponse,
   EtsiStatusResponse,
   LabSnapshot,
@@ -164,6 +166,9 @@ export const labApi = {
       body: JSON.stringify({ covenant_id, observed_rainfall_mm }),
     }),
   reset: () => http<LabSnapshot>('/api/reset', { method: 'POST' }),
+  exportChshQasm: (thetaDeg: number) =>
+    http<ChshQasmBundleResponse>(`/api/qasm/chsh?theta_deg=${encodeURIComponent(thetaDeg)}`),
+  complianceReport: () => http<ComplianceReportResponse>('/api/compliance/report'),
 };
 
 export function connectLabSocket(

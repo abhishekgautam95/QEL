@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
-import { FlaskConical, Satellite, ShieldAlert, ShieldCheck, Waves } from 'lucide-react';
-import { ChshResult, HubNode, LinkNoiseInfo, TransportMode } from '../types';
+import { Check, Code2, Copy, FlaskConical, Satellite, ShieldAlert, ShieldCheck, Waves } from 'lucide-react';
+import { labApi } from '../lib/api';
+import { ChshQasmBundleResponse, ChshResult, HubNode, LinkNoiseInfo, TransportMode } from '../types';
 import { BlochSphereSvg } from './BlochSphereSvg';
 import { QuantumCircuitSvg } from './QuantumCircuitSvg';
 
@@ -34,6 +35,9 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
   const [transportMode, setTransportMode] = useState<TransportMode>('leo_satellite');
   const [overrideNoise, setOverrideNoise] = useState(false);
   const [manualP, setManualP] = useState(0.1);
+  const [qasmBundle, setQasmBundle] = useState<ChshQasmBundleResponse | null>(null);
+  const [codeLang, setCodeLang] = useState<'qasm3' | 'qiskit'>('qasm3');
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const link = findLink(links, senderId, recipientId);
@@ -220,7 +224,7 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
           </label>
         )}
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[10px] font-mono text-slate-400 tabular-nums">
             Expected S ={' '}
             <strong className={sPreview > 2.0 ? 'text-emerald-300' : 'text-amber-300'}>
@@ -228,15 +232,79 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
             </strong>{' '}
             {sPreview > 2.0 ? '(> 2.0 quantum)' : '(≤ 2.0 classical)'}
           </div>
-          <button
-            type="submit"
-            disabled={busy}
-            className="px-3.5 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-mono font-bold text-xs uppercase tracking-wide flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <Waves size={13} /> Sample CHSH
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (qasmBundle && qasmBundle.theta_deg === thetaDeg) {
+                  setQasmBundle(null);
+                  return;
+                }
+                void labApi.exportChshQasm(thetaDeg).then(setQasmBundle);
+              }}
+              className="px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 text-cyan-200 font-mono text-[10.5px] flex items-center gap-1 disabled:opacity-50"
+              title="Export OpenQASM 3.0 & IBM Quantum Qiskit circuits"
+            >
+              <Code2 size={12} /> QPU Code
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-3.5 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-mono font-bold text-xs uppercase tracking-wide flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Waves size={13} /> Sample CHSH
+            </button>
+          </div>
         </div>
       </form>
+
+      {qasmBundle && (
+        <div className="rounded-xl bg-slate-900/80 border border-cyan-500/35 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 font-mono text-[10px]">
+              <button
+                type="button"
+                onClick={() => setCodeLang('qasm3')}
+                className={`px-2 py-0.5 rounded border ${
+                  codeLang === 'qasm3'
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-400'
+                }`}
+              >
+                OpenQASM 3.0
+              </button>
+              <button
+                type="button"
+                onClick={() => setCodeLang('qiskit')}
+                className={`px-2 py-0.5 rounded border ${
+                  codeLang === 'qiskit'
+                    ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-400'
+                }`}
+              >
+                IBM Qiskit QPU
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const txt = codeLang === 'qasm3' ? qasmBundle.combined_qasm3 : qasmBundle.qiskit_script;
+                void navigator.clipboard?.writeText(txt);
+                setCopiedCode(true);
+                window.setTimeout(() => setCopiedCode(false), 1500);
+              }}
+              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-mono text-slate-200 flex items-center gap-1"
+            >
+              {copiedCode ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+              {copiedCode ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <pre className="max-h-48 overflow-auto rounded-lg bg-[#050810] border border-slate-800 p-2.5 text-[9.5px] font-mono text-slate-300 leading-relaxed lab-scroll">
+            {codeLang === 'qasm3' ? qasmBundle.combined_qasm3 : qasmBundle.qiskit_script}
+          </pre>
+        </div>
+      )}
 
       {latest && (
         <div

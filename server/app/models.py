@@ -394,3 +394,53 @@ class PqcVerifyRequest(BaseModel):
     message: str
     public_key: str
     signature: list[str]
+
+
+# ---------------------------------------------------------------------------
+# OpenQASM 3.0 / Qiskit Export & Enterprise CISO Compliance Schemas
+# ---------------------------------------------------------------------------
+
+
+class QasmCircuitItem(BaseModel):
+    name: str
+    sign: str
+    alice_angle_deg: float
+    bob_angle_deg: float
+    qasm3: str
+
+
+class ChshQasmBundleResponse(BaseModel):
+    theta_deg: float
+    tsirelson_bound: float
+    ideal_s: float
+    combined_qasm3: str
+    circuits: list[QasmCircuitItem]
+    qiskit_script: str
+
+
+class ComplianceControlItem(BaseModel):
+    control_id: str
+    framework: str
+    status: Literal["pass", "warn", "advisory", "fail"]
+    detail: str
+
+
+class ComplianceCorridorItem(BaseModel):
+    corridor: str
+    distance_km: float
+    direct_fiber_s: float
+    repeater_mesh_s: float
+    leo_satellite_s: float
+    satellite_loss_db: float
+    recommended_transport: TransportMode
+    bell_certified: bool
+
+
+class ComplianceReportResponse(BaseModel):
+    workspace_id: str
+    generated_at: str
+    readiness_score: int
+    readiness_tier: str
+    standards_aligned: list[str]
+    controls: list[ComplianceControlItem]
+    corridors: list[ComplianceCorridorItem]

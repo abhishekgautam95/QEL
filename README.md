@@ -117,9 +117,12 @@ cd web && npm run typecheck && npm run build
 
 ---
 
-## Documentation Suite
+## Documentation & Startup Suite
 
 - **[QEL Whitepaper v2.0](WHITEPAPER.md)** — No-Communication-compliant physics architecture, ETSI QKD 014 / PQC control plane wedge, and commercialization roadmap.
+- **[12-Slide Seed Investor Pitch Deck](docs/PITCH_DECK.md)** — Problem, market sizing, competitive moat, SaaS → infra business model, and 18-month milestones.
+- **[Non-Dilutive Grant & Accelerator Kit](docs/GRANTS.md)** — Ready-to-submit proposals for **Unitary Fund**, **CDL Quantum**, and **India National Quantum Mission (NQM)**.
+- **[Python Developer SDK](sdk/README.md)** — Zero-dependency `QELClient` (`sdk/qel_sdk.py`) with built-in WOTS+-SHA256 PQC signing, ETSI QKD 014 key pulls, OpenQASM 3.0 export, and CISO audits.
 - **[Architecture & Data Flow](docs/ARCHITECTURE.md)** — Immutable Merkle commitments, atomic escrow schema, and 3D WebGL projection.
 - **[Quantum Math, LEO Optics & PQC](docs/QUANTUM_MATH.md)** — Statevector equations, Werner fiber vs LEO satellite link budgets, Horodecki CHSH, BB84 distillation, and WOTS+-SHA256 math.
-- **[REST, ETSI QKD 014 & WebSocket API](docs/API.md)** — Complete endpoint reference including `/api/v1/keys/*`, `/api/pqc/*`, and `X-QEL-Workspace` multi-tenancy.
+- **[REST, ETSI QKD 014 & WebSocket API](docs/API.md)** — Complete endpoint reference including `/api/v1/keys/*`, `/api/qasm/*`, `/api/compliance/*`, and `X-QEL-Workspace` multi-tenancy.

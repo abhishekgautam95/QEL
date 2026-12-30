@@ -1,7 +1,14 @@
 import { FormEvent, useState } from 'react';
-import { BarChart3, Download, Globe2, Plus, Trash2 } from 'lucide-react';
-import { withWorkspaceQuery } from '../lib/api';
-import { Bb84Session, ChshResult, HubNode, LabMetrics, TokenomicsSnapshot } from '../types';
+import { BarChart3, Download, FileCheck2, Globe2, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { labApi, withWorkspaceQuery } from '../lib/api';
+import {
+  Bb84Session,
+  ChshResult,
+  ComplianceReportResponse,
+  HubNode,
+  LabMetrics,
+  TokenomicsSnapshot,
+} from '../types';
 
 interface AnalyticsPanelProps {
   nodes: HubNode[];
@@ -44,6 +51,8 @@ export function AnalyticsPanel({
   const [operator, setOperator] = useState('');
   const [lat, setLat] = useState('0');
   const [lon, setLon] = useState('0');
+  const [compliance, setCompliance] = useState<ComplianceReportResponse | null>(null);
+  const [auditing, setAuditing] = useState(false);
 
   const existingIds = new Set(nodes.map((n) => n.id));
   const totalCh = Math.max(1, metrics.total_channels);
@@ -66,6 +75,83 @@ export function AnalyticsPanel({
 
   return (
     <div className="flex flex-col gap-3.5 h-full overflow-y-auto lab-scroll pr-1">
+      {/* Enterprise CISO Quantum-Readiness & Compliance Dossier */}
+      <div className="rounded-xl bg-slate-900/75 border border-cyan-500/30 p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-semibold flex items-center gap-1.5">
+            <ShieldCheck size={14} /> CISO Quantum-Readiness Audit
+          </h2>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy || auditing}
+              onClick={() => {
+                setAuditing(true);
+                void labApi
+                  .complianceReport()
+                  .then(setCompliance)
+                  .finally(() => setAuditing(false));
+              }}
+              className="px-2.5 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-[10px] font-mono text-cyan-100 flex items-center gap-1 disabled:opacity-50"
+            >
+              <FileCheck2 size={11} /> {auditing ? 'Scoring…' : 'Run NIST/ETSI Audit'}
+            </button>
+            <a
+              href={withWorkspaceQuery('/api/export/compliance.md')}
+              download="qel-ciso-compliance-audit.md"
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9.5px] font-mono text-emerald-200 flex items-center gap-1"
+              title="Download Executive Markdown Compliance Dossier"
+            >
+              <Download size={10} /> Audit .MD
+            </a>
+          </div>
+        </div>
+        {compliance ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between rounded-lg bg-[#050810] border border-slate-800 px-3 py-2 font-mono">
+              <div>
+                <div className="text-[9px] text-slate-400 uppercase">Readiness Tier</div>
+                <div className="text-xs font-semibold text-emerald-300">{compliance.readiness_tier}</div>
+              </div>
+              <div className="text-right tabular-nums">
+                <div className="text-base font-bold text-cyan-200">{compliance.readiness_score}/100</div>
+                <div className="text-[8.5px] text-slate-500">CNSA 2.0 · ETSI 014</div>
+              </div>
+            </div>
+            <div className="space-y-1">
+              {compliance.controls.map((c) => (
+                <div
+                  key={c.control_id}
+                  className="rounded bg-slate-950/80 border border-slate-800/90 px-2.5 py-1.5 text-[9.5px] font-mono space-y-0.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-200 font-semibold">{c.control_id}</span>
+                    <span
+                      className={
+                        c.status === 'pass'
+                          ? 'text-emerald-300 uppercase'
+                          : c.status === 'advisory'
+                            ? 'text-cyan-300 uppercase'
+                            : 'text-amber-300 uppercase'
+                      }
+                    >
+                      {c.status}
+                    </span>
+                  </div>
+                  <div className="text-slate-400 leading-snug">{c.detail}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="text-[10px] font-mono text-slate-400">
+            Evaluate live topology against <strong>NIST FIPS 205 (WOTS+)</strong>,{' '}
+            <strong>ETSI GS QKD 014</strong>, <strong>LEO Satellite Continuity</strong>, and{' '}
+            <strong>Merkle Escrow Solvency</strong>.
+          </p>
+        )}
+      </div>
+
       {/* Channel outcome breakdown */}
       <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">

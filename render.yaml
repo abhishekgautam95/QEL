@@ -1,0 +1,20 @@
+# Render.com Blueprint for 1-click cloud deployment
+services:
+  - type: web
+    name: qel-control-plane
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: QEL_HOST
+        value: 0.0.0.0
+      - key: QEL_PORT
+        value: "8000"
+      - key: QEL_DB_PATH
+        value: /app/data/qel_lab.db
+      - key: QEL_POW_DIFFICULTY
+        value: "2"
+    disk:
+      name: qel-sqlite-data
+      mountPath: /app/data
+      sizeGB: 1

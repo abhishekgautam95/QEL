@@ -299,6 +299,49 @@ export interface PqcWalletKeypair {
   credentialId?: string;
 }
 
+export interface ChshQasmBundleResponse {
+  theta_deg: number;
+  tsirelson_bound: number;
+  ideal_s: number;
+  combined_qasm3: string;
+  circuits: Array<{
+    name: string;
+    sign: string;
+    alice_angle_deg: number;
+    bob_angle_deg: number;
+    qasm3: string;
+  }>;
+  qiskit_script: string;
+}
+
+export interface ComplianceControlItem {
+  control_id: string;
+  framework: string;
+  status: 'pass' | 'warn' | 'advisory' | 'fail';
+  detail: string;
+}
+
+export interface ComplianceCorridorItem {
+  corridor: string;
+  distance_km: number;
+  direct_fiber_s: number;
+  repeater_mesh_s: number;
+  leo_satellite_s: number;
+  satellite_loss_db: number;
+  recommended_transport: TransportMode;
+  bell_certified: boolean;
+}
+
+export interface ComplianceReportResponse {
+  workspace_id: string;
+  generated_at: string;
+  readiness_score: number;
+  readiness_tier: string;
+  standards_aligned: string[];
+  controls: ComplianceControlItem[];
+  corridors: ComplianceCorridorItem[];
+}
+
 export interface WsPayload {
   type: string;
   snapshot: LabSnapshot;
