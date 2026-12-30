@@ -27,15 +27,20 @@ from .models import (
     ChshRequest,
     ChshResult,
     ComplianceReportResponse,
+    CorridorBenchmarkResponse,
     CreateChannelRequest,
     CreateCovenantRequest,
     CreateNodeRequest,
+    DecoyAnalysisRequest,
+    DecoyAnalysisResponse,
     E91Request,
     EtsiDecKeysRequest,
     EtsiEncKeysRequest,
     EtsiKeyContainerResponse,
     EtsiStatusResponse,
     HubNode,
+    HybridKeyRequest,
+    HybridKeyResponse,
     InterceptRequest,
     LabSnapshot,
     LinkNoiseInfo,
@@ -436,6 +441,34 @@ async def run_e91(req: E91Request, request: Request) -> Bb84Session:
     return session
 
 
+@app.post("/api/qkd/decoy-analysis", response_model=DecoyAnalysisResponse)
+def decoy_state_analysis(req: DecoyAnalysisRequest, request: Request) -> DecoyAnalysisResponse:
+    eng = _req_engine(request)
+    try:
+        return eng.analyze_decoy_bb84(
+            sender_id=req.sender_id,
+            recipient_id=req.recipient_id,
+            transport_mode=req.transport_mode,
+            mu=req.mu,
+            nu=req.nu,
+            pns_attack=req.pns_attack,
+        )
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@app.get("/api/benchmark/corridors", response_model=CorridorBenchmarkResponse)
+def corridor_benchmark(
+    request: Request,
+    trials: int = Query(default=12, ge=3, le=50),
+    shots_per_setting: int = Query(default=200, ge=50, le=1000),
+) -> CorridorBenchmarkResponse:
+    return _req_engine(request).benchmark_corridors(
+        trials=trials,
+        shots_per_setting=shots_per_setting,
+    )
+
+
 @app.get("/api/oracle/weather/{node_id}", response_model=WeatherOracleResponse)
 async def fetch_weather_oracle(
     node_id: str,
@@ -489,6 +522,29 @@ async def etsi_qkd_enc_keys(
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     await _emit(eng, "etsi_keys_issued", {"count": len(res.keys)})
+    return res
+
+
+@app.post("/api/v1/keys/{slave_sae_id}/hybrid_key", response_model=HybridKeyResponse)
+async def etsi_qkd_hybrid_key(
+    slave_sae_id: str,
+    request: Request,
+    req: HybridKeyRequest | None = None,
+    master_sae_id: str = Query(default="sae-delhi"),
+) -> HybridKeyResponse:
+    eng = _req_engine(request)
+    mode: TransportMode = req.transport_mode if req else "leo_satellite"
+    pqc_hex = req.pqc_shared_secret_hex if req else None
+    try:
+        res = eng.etsi_hybrid_key(
+            master_sae_id=master_sae_id,
+            slave_sae_id=slave_sae_id,
+            transport_mode=mode,
+            pqc_shared_secret_hex=pqc_hex,
+        )
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    await _emit(eng, "etsi_hybrid_key_issued", {"key_ID": res.key_ID})
     return res
 
 

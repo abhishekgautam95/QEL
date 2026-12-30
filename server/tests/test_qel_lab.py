@@ -667,3 +667,88 @@ def test_pqc_signed_weather_oracle_endpoint(tmp_path: Path, monkeypatch: pytest.
             assert oracle["rainfall_30d_mm"] > 0
     finally:
         test_db.close()
+
+
+def test_decoy_state_bb84_pns_detection_and_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "decoy.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2, workspace_id="default")
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+
+    try:
+        with TestClient(server_main.app) as client:
+            honest = client.post(
+                "/api/qkd/decoy-analysis",
+                json={
+                    "sender_id": "delhi",
+                    "recipient_id": "tokyo",
+                    "transport_mode": "repeater_mesh",
+                    "mu": 0.5,
+                    "nu": 0.1,
+                    "pns_attack": False,
+                },
+            )
+            assert honest.status_code == 200
+            h = honest.json()
+            assert h["pns_detected"] is False
+            assert h["secure_bps_decoy"] > 0
+            assert h["secure_bps_gllp"] == 0.0
+
+            attack = client.post(
+                "/api/qkd/decoy-analysis",
+                json={
+                    "sender_id": "delhi",
+                    "recipient_id": "tokyo",
+                    "transport_mode": "repeater_mesh",
+                    "mu": 0.5,
+                    "nu": 0.1,
+                    "pns_attack": True,
+                },
+            )
+            assert attack.status_code == 200
+            a = attack.json()
+            assert a["pns_detected"] is True
+            assert a["key_rate_per_pulse_decoy"] == 0.0
+    finally:
+        test_db.close()
+
+
+def test_etsi_hybrid_key_and_corridor_benchmark_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "hybrid.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2, workspace_id="default")
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+
+    try:
+        with TestClient(server_main.app) as client:
+            # Simulated placeholder PQC secret
+            r_sim = client.post(
+                "/api/v1/keys/sae-zurich/hybrid_key?master_sae_id=sae-delhi",
+                json={"transport_mode": "leo_satellite"},
+            )
+            assert r_sim.status_code == 200
+            sim = r_sim.json()
+            assert sim["pqc_component_source"] == "simulated-placeholder"
+            assert len(sim["hybrid_key"]) == 44  # base64(32 bytes)
+
+            # Client-supplied PQC KEM shared secret
+            pqc_hex = "ab" * 32
+            r_cli = client.post(
+                "/api/v1/keys/sae-zurich/hybrid_key?master_sae_id=sae-delhi",
+                json={"transport_mode": "leo_satellite", "pqc_shared_secret_hex": pqc_hex},
+            )
+            assert r_cli.status_code == 200
+            cli = r_cli.json()
+            assert cli["pqc_component_source"] == "client-supplied"
+            assert cli["key_ID"] != sim["key_ID"]
+
+            # Corridor benchmark (fast settings for unit test)
+            r_bench = client.get("/api/benchmark/corridors?trials=3&shots_per_setting=50")
+            assert r_bench.status_code == 200
+            bench = r_bench.json()
+            assert bench["trials"] == 3
+            assert bench["classical_bound"] == 2.0
+            assert len(bench["rows"]) > 0
+            assert set(bench["summary"].keys()) == {"direct_fiber", "repeater_mesh", "leo_satellite"}
+    finally:
+        test_db.close()

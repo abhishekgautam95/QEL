@@ -3,16 +3,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import secrets
 import sqlite3
 import time
 from uuid import uuid4
 
+from .benchmark import run_corridor_benchmark
 from .crypto import (
     compute_block_hash,
     compute_leaf_hash,
     compute_merkle_root,
     compute_qkd_hmac,
     generate_merkle_proof,
+    hybrid_combine_keys,
     pqc_keygen,
     pqc_sign,
     pqc_verify,
@@ -25,10 +28,13 @@ from .models import (
     BlockValidatorAttestation,
     ChainAuditResponse,
     ChshResult,
+    CorridorBenchmarkResponse,
+    DecoyAnalysisResponse,
     EtsiKeyContainerResponse,
     EtsiKeyItem,
     EtsiStatusResponse,
     HubNode,
+    HybridKeyResponse,
     LabMetrics,
     LabSnapshot,
     LedgerTx,
@@ -47,6 +53,7 @@ from .models import (
 )
 from .oracle import fetch_signed_weather_oracle
 from .quantum import (
+    analyze_decoy_state_bb84,
     compute_leo_satellite_link,
     distance_to_depolarizing_p,
     estimate_optical_link_metrics,
@@ -927,6 +934,97 @@ class QELLabEngine:
             )
             conn.commit()
             return EtsiKeyContainerResponse(keys=items)
+
+    def etsi_hybrid_key(
+        self,
+        master_sae_id: str,
+        slave_sae_id: str,
+        transport_mode: TransportMode = "leo_satellite",
+        pqc_shared_secret_hex: str | None = None,
+    ) -> HybridKeyResponse:
+        container = self.etsi_enc_keys(
+            master_sae_id=master_sae_id,
+            slave_sae_id=slave_sae_id,
+            number=1,
+            transport_mode=transport_mode,
+        )
+        qkd_item = container.keys[0]
+        qkd_bytes = base64.b64decode(qkd_item.key.encode("ascii"))
+
+        if pqc_shared_secret_hex:
+            pqc_bytes = bytes.fromhex(pqc_shared_secret_hex)
+            pqc_source = "client-supplied"
+        else:
+            pqc_bytes = secrets.token_bytes(32)
+            pqc_source = "simulated-placeholder"
+
+        m_id = _normalize_sae_node_id(master_sae_id)
+        s_id = _normalize_sae_node_id(slave_sae_id)
+        context = f"{m_id}->{s_id}:{qkd_item.key_ID}"
+        combined = hybrid_combine_keys(qkd_bytes, pqc_bytes, context=context)
+
+        with self.db.lock():
+            self.db.log_event(
+                "success",
+                "etsi-qkd",
+                f"Hybrid CatKDF key derived for sae-{m_id} → sae-{s_id} "
+                f"(QKD {qkd_item.key_ID} + {pqc_source} PQC secret).",
+                qkd_item.key_ID,
+            )
+            self.db.conn.commit()
+
+        return HybridKeyResponse(
+            key_ID=qkd_item.key_ID,
+            hybrid_key=base64.b64encode(combined).decode("ascii"),
+            combiner="HKDF-SHA256 CatKDF (ETSI TS 103 744-inspired)",
+            qkd_component_fingerprint=hashlib.sha256(qkd_bytes).hexdigest()[:16],
+            pqc_component_source=pqc_source,
+            pqc_component_fingerprint=hashlib.sha256(pqc_bytes).hexdigest()[:16],
+        )
+
+    def analyze_decoy_bb84(
+        self,
+        sender_id: str,
+        recipient_id: str,
+        transport_mode: TransportMode = "leo_satellite",
+        mu: float = 0.5,
+        nu: float = 0.1,
+        pns_attack: bool = False,
+    ) -> DecoyAnalysisResponse:
+        with self.db.lock():
+            conn = self.db.conn
+            if not conn.execute("SELECT 1 FROM nodes WHERE id = ?", (sender_id,)).fetchone():
+                raise LabError(f"Unknown sender node '{sender_id}'.", status_code=404)
+            if not conn.execute("SELECT 1 FROM nodes WHERE id = ?", (recipient_id,)).fetchone():
+                raise LabError(f"Unknown recipient node '{recipient_id}'.", status_code=404)
+            nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes").fetchall()]
+
+        link = resolve_link_transport(nodes, sender_id, recipient_id, transport_mode)
+        hops = max(1, len(link["route"]) - 1)
+        opt = estimate_optical_link_metrics(link["distance_km"], transport_mode, hops)
+        result = analyze_decoy_state_bb84(
+            link_loss_db=opt["link_loss_db"],
+            mu=mu,
+            nu=nu,
+            pns_attack=pns_attack,
+        )
+        return DecoyAnalysisResponse(
+            sender_id=sender_id,
+            recipient_id=recipient_id,
+            transport_mode=transport_mode,
+            distance_km=float(link["distance_km"]),
+            **result,
+        )
+
+    def benchmark_corridors(
+        self,
+        trials: int = 12,
+        shots_per_setting: int = 200,
+    ) -> CorridorBenchmarkResponse:
+        with self.db.lock():
+            nodes = [dict(r) for r in self.db.conn.execute("SELECT * FROM nodes ORDER BY id ASC").fetchall()]
+        result = run_corridor_benchmark(nodes, trials=trials, shots_per_setting=shots_per_setting)
+        return CorridorBenchmarkResponse(**result)
 
     def etsi_dec_keys(
         self,
