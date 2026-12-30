@@ -1,7 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { Check, Copy, KeyRound, Radio, Satellite, Server, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { labApi } from '../lib/api';
-import { Bb84Session, EtsiKeyItem, HubNode, TransportMode } from '../types';
+import { Bb84Session, DecoyAnalysisResponse, EtsiKeyItem, HubNode, HybridKeyResponse, TransportMode } from '../types';
 
 interface Bb84PanelProps {
   nodes: HubNode[];
@@ -31,6 +31,11 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
   const [copied, setCopied] = useState(false);
   const [etsiKey, setEtsiKey] = useState<EtsiKeyItem | null>(null);
   const [etsiLoading, setEtsiLoading] = useState(false);
+  const [hybridKey, setHybridKey] = useState<HybridKeyResponse | null>(null);
+  const [hybridLoading, setHybridLoading] = useState(false);
+  const [decoyAttack, setDecoyAttack] = useState(false);
+  const [decoyRes, setDecoyRes] = useState<DecoyAnalysisResponse | null>(null);
+  const [decoyLoading, setDecoyLoading] = useState(false);
   const [e91Loading, setE91Loading] = useState(false);
 
   const latest = sessions[0] ?? null;
@@ -83,6 +88,45 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
       onNotify(err instanceof Error ? err.message : 'ETSI QKD 014 request failed.', 'err');
     } finally {
       setEtsiLoading(false);
+    }
+  };
+
+  const handleHybridPull = async () => {
+    setHybridLoading(true);
+    try {
+      const res = await labApi.etsiHybridKey(senderId, recipientId, transportMode);
+      setHybridKey(res);
+      onNotify(`Hybrid CatKDF key derived (${res.key_ID.slice(0, 8)}…).`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Hybrid key derivation failed.', 'err');
+    } finally {
+      setHybridLoading(false);
+    }
+  };
+
+  const handleDecoyRun = async (attackOverride?: boolean) => {
+    const attack = attackOverride ?? decoyAttack;
+    setDecoyLoading(true);
+    try {
+      const res = await labApi.decoyAnalysis({
+        sender_id: senderId,
+        recipient_id: recipientId,
+        transport_mode: transportMode,
+        mu: 0.5,
+        nu: 0.1,
+        pns_attack: attack,
+      });
+      setDecoyRes(res);
+      onNotify(
+        res.pns_detected
+          ? `PNS attack exposed on ${senderId} ↔ ${recipientId} (${res.link_loss_db.toFixed(1)} dB).`
+          : `Decoy-state BB84: ${res.secure_bps_decoy.toFixed(1)} bps (GLLP ${res.secure_bps_gllp.toFixed(1)} bps).`,
+        res.pns_detected ? 'err' : res.secure_bps_decoy > 0 ? 'ok' : 'warn'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Decoy-state analysis failed.', 'err');
+    } finally {
+      setDecoyLoading(false);
     }
   };
 
@@ -248,14 +292,25 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
           <div className="text-[10.5px] font-mono font-semibold text-cyan-200 flex items-center gap-1.5">
             <Server size={12} className="text-cyan-400" /> ETSI GS QKD 014 Enterprise KMS API
           </div>
-          <button
-            type="button"
-            disabled={busy || etsiLoading}
-            onClick={() => void handleEtsiPull()}
-            className="px-2.5 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-100 text-[10px] font-mono disabled:opacity-50"
-          >
-            {etsiLoading ? 'Drawing…' : 'POST /enc_keys'}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={busy || hybridLoading}
+              onClick={() => void handleHybridPull()}
+              className="px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-100 text-[10px] font-mono disabled:opacity-50"
+              title="Derive hybrid QKD + PQC key with HKDF-SHA256 CatKDF combiner"
+            >
+              {hybridLoading ? 'Mixing…' : 'Hybrid CatKDF'}
+            </button>
+            <button
+              type="button"
+              disabled={busy || etsiLoading}
+              onClick={() => void handleEtsiPull()}
+              className="px-2.5 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-100 text-[10px] font-mono disabled:opacity-50"
+            >
+              {etsiLoading ? 'Drawing…' : 'POST /enc_keys'}
+            </button>
+          </div>
         </div>
         <div className="text-[9.5px] font-mono text-slate-400 truncate">
           Endpoint: /api/v1/keys/sae-{recipientId}/enc_keys?master_sae_id=sae-{senderId}
@@ -264,6 +319,64 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
           <div className="rounded-lg bg-[#050810] border border-slate-800 p-2 text-[9.5px] font-mono space-y-0.5">
             <div className="text-emerald-300">key_ID: {etsiKey.key_ID}</div>
             <div className="text-slate-300 truncate">key (256b base64): {etsiKey.key}</div>
+          </div>
+        )}
+        {hybridKey && (
+          <div className="rounded-lg bg-[#050810] border border-purple-500/30 p-2 text-[9.5px] font-mono space-y-0.5">
+            <div className="text-purple-300">{hybridKey.combiner}</div>
+            <div className="text-slate-300 truncate">hybrid_key: {hybridKey.hybrid_key}</div>
+            <div className="text-slate-500">
+              QKD {hybridKey.qkd_component_fingerprint} ∥ PQC {hybridKey.pqc_component_fingerprint} ({hybridKey.pqc_component_source})
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Decoy-State BB84 & PNS Attack Analyzer */}
+      <div className="rounded-xl bg-slate-900/60 border border-amber-500/25 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10.5px] font-mono font-semibold text-amber-200 flex items-center gap-1.5">
+            <ShieldAlert size={12} className="text-amber-400" /> Decoy-State BB84 &amp; PNS Defense
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1 text-[9.5px] font-mono text-rose-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={decoyAttack}
+                onChange={(e) => setDecoyAttack(e.target.checked)}
+                className="accent-rose-500"
+              />
+              PNS
+            </label>
+            <button
+              type="button"
+              disabled={busy || decoyLoading}
+              onClick={() => void handleDecoyRun()}
+              className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-100 text-[10px] font-mono disabled:opacity-50"
+            >
+              {decoyLoading ? 'Analyzing…' : 'Analyze'}
+            </button>
+          </div>
+        </div>
+        {decoyRes && (
+          <div
+            className={`rounded-lg border p-2 text-[9.5px] font-mono space-y-1 ${
+              decoyRes.pns_detected
+                ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
+                : decoyRes.secure_bps_decoy > 0
+                  ? 'bg-emerald-950/15 border-emerald-500/35 text-emerald-200'
+                  : 'bg-[#050810] border-slate-800 text-slate-300'
+            }`}
+          >
+            <div className="flex items-center justify-between tabular-nums">
+              <span>Loss: {decoyRes.link_loss_db.toFixed(1)} dB</span>
+              <span>Decoy: {decoyRes.secure_bps_decoy.toFixed(1)} bps</span>
+              <span>GLLP: {decoyRes.secure_bps_gllp.toFixed(1)} bps</span>
+            </div>
+            <div className="text-[9px] text-slate-400 tabular-nums">
+              Y₁≥{decoyRes.y1_lower.toExponential(2)} · e₁≤{(decoyRes.e1_upper * 100).toFixed(2)}% · Q_ν/Q_μ={decoyRes.decoy_ratio_observed.toFixed(3)} (exp {decoyRes.decoy_ratio_expected.toFixed(3)})
+            </div>
+            <div className="text-[9px] leading-snug">{decoyRes.verdict}</div>
           </div>
         )}
       </div>

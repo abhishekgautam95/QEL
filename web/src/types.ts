@@ -369,6 +369,63 @@ export interface WeatherOracleResponse {
   pqc_verified: boolean;
 }
 
+export interface DecoyAnalysisResponse {
+  sender_id: string;
+  recipient_id: string;
+  transport_mode: TransportMode;
+  distance_km: number;
+  link_loss_db: number;
+  channel_transmittance: number;
+  mu: number;
+  nu: number;
+  pns_attack: boolean;
+  signal_gain: number;
+  signal_qber: number;
+  y1_lower: number;
+  e1_upper: number;
+  q1_lower: number;
+  key_rate_per_pulse_decoy: number;
+  key_rate_per_pulse_gllp: number;
+  secure_bps_decoy: number;
+  secure_bps_gllp: number;
+  pulse_rate_hz: number;
+  decoy_ratio_observed: number;
+  decoy_ratio_expected: number;
+  pns_detected: boolean;
+  verdict: string;
+}
+
+export interface HybridKeyResponse {
+  key_ID: string;
+  hybrid_key: string;
+  combiner: string;
+  qkd_component_fingerprint: string;
+  pqc_component_source: 'client-supplied' | 'simulated-placeholder';
+  pqc_component_fingerprint: string;
+}
+
+export interface CorridorBenchmarkRow {
+  corridor: string;
+  transport_mode: TransportMode;
+  distance_km: number;
+  depolarizing_p: number;
+  link_loss_db: number;
+  mean_s: number;
+  std_s: number;
+  certified_fraction: number;
+  decoy_secure_bps: number;
+}
+
+export interface CorridorBenchmarkResponse {
+  trials: number;
+  shots_per_setting: number;
+  classical_bound: number;
+  tsirelson_bound: number;
+  rows: CorridorBenchmarkRow[];
+  recommended: Record<string, TransportMode>;
+  summary: Record<string, { mean_certified_fraction: number; corridors_with_positive_key: number }>;
+}
+
 export interface WsPayload {
   type: string;
   snapshot: LabSnapshot;

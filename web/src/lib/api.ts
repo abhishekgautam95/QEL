@@ -4,8 +4,11 @@ import {
   ChshQasmBundleResponse,
   ChshResult,
   ComplianceReportResponse,
+  CorridorBenchmarkResponse,
+  DecoyAnalysisResponse,
   EtsiKeyContainerResponse,
   EtsiStatusResponse,
+  HybridKeyResponse,
   LabSnapshot,
   MeasurementMode,
   MerkleProofResponse,
@@ -184,6 +187,37 @@ export const labApi = {
     }),
   fetchWeatherOracle: (nodeId: string) =>
     http<WeatherOracleResponse>(`/api/oracle/weather/${encodeURIComponent(nodeId)}`),
+  decoyAnalysis: (payload: {
+    sender_id: string;
+    recipient_id: string;
+    transport_mode: TransportMode;
+    mu?: number;
+    nu?: number;
+    pns_attack: boolean;
+  }) =>
+    http<DecoyAnalysisResponse>('/api/qkd/decoy-analysis', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  etsiHybridKey: (
+    masterSaeId: string,
+    slaveSaeId: string,
+    transport_mode: TransportMode = 'leo_satellite',
+    pqc_shared_secret_hex?: string
+  ) =>
+    http<HybridKeyResponse>(
+      `/api/v1/keys/sae-${encodeURIComponent(slaveSaeId)}/hybrid_key?master_sae_id=sae-${encodeURIComponent(masterSaeId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(
+          pqc_shared_secret_hex ? { transport_mode, pqc_shared_secret_hex } : { transport_mode }
+        ),
+      }
+    ),
+  corridorBenchmark: (trials = 6, shots_per_setting = 100) =>
+    http<CorridorBenchmarkResponse>(
+      `/api/benchmark/corridors?trials=${encodeURIComponent(trials)}&shots_per_setting=${encodeURIComponent(shots_per_setting)}`
+    ),
 };
 
 export function connectLabSocket(

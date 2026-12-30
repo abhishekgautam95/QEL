@@ -1,7 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { Check, Code2, Copy, FlaskConical, Satellite, ShieldAlert, ShieldCheck, Waves } from 'lucide-react';
 import { labApi } from '../lib/api';
-import { ChshQasmBundleResponse, ChshResult, HubNode, LinkNoiseInfo, TransportMode } from '../types';
+import { ChshQasmBundleResponse, ChshResult, CorridorBenchmarkResponse, HubNode, LinkNoiseInfo, TransportMode } from '../types';
 import { BlochSphereSvg } from './BlochSphereSvg';
 import { QuantumCircuitSvg } from './QuantumCircuitSvg';
 
@@ -38,6 +38,8 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
   const [qasmBundle, setQasmBundle] = useState<ChshQasmBundleResponse | null>(null);
   const [codeLang, setCodeLang] = useState<'qasm3' | 'qiskit'>('qasm3');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [bench, setBench] = useState<CorridorBenchmarkResponse | null>(null);
+  const [benchLoading, setBenchLoading] = useState(false);
 
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const link = findLink(links, senderId, recipientId);
@@ -436,6 +438,80 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
           ))}
         </div>
       )}
+      {/* Monte-Carlo Corridor Benchmark */}
+      <div className="rounded-xl bg-slate-900/60 border border-indigo-500/25 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10.5px] font-mono font-semibold text-indigo-200">
+            Corridor Benchmark (Fiber · BSM · LEO)
+          </div>
+          <button
+            type="button"
+            disabled={busy || benchLoading}
+            onClick={() => {
+              setBenchLoading(true);
+              void labApi
+                .corridorBenchmark(6, 100)
+                .then(setBench)
+                .finally(() => setBenchLoading(false));
+            }}
+            className="px-2.5 py-1 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/40 text-indigo-100 text-[10px] font-mono disabled:opacity-50"
+          >
+            {benchLoading ? 'Running…' : bench ? 'Re-run' : 'Run MC'}
+          </button>
+        </div>
+        {bench && (
+          <div className="space-y-2 text-[9.5px] font-mono">
+            <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
+              {(['direct_fiber', 'repeater_mesh', 'leo_satellite'] as const).map((mode) => {
+                const s = bench.summary[mode];
+                return (
+                  <div key={mode} className="rounded bg-slate-950/80 border border-slate-800 p-1.5">
+                    <div className="text-[8.5px] text-slate-400 uppercase">{mode.replace('_', ' ')}</div>
+                    <div className="text-indigo-200 font-bold">
+                      {s ? `${(s.mean_certified_fraction * 100).toFixed(0)}% cert` : '—'}
+                    </div>
+                    <div className="text-[8.5px] text-slate-500">
+                      {s ? `${s.corridors_with_positive_key} key+` : ''}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="max-h-40 overflow-auto rounded border border-slate-800 lab-scroll">
+              <table className="w-full text-left border-collapse tabular-nums">
+                <thead className="bg-slate-950/90 text-slate-400 sticky top-0">
+                  <tr>
+                    <th className="px-1.5 py-1">Corridor</th>
+                    <th className="px-1.5 py-1">Mode</th>
+                    <th className="px-1.5 py-1 text-right">⟨S⟩</th>
+                    <th className="px-1.5 py-1 text-right">Cert</th>
+                    <th className="px-1.5 py-1 text-right">bps</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {bench.rows.slice(0, 18).map((r) => (
+                    <tr key={`${r.corridor}-${r.transport_mode}`} className="text-slate-300">
+                      <td className="px-1.5 py-1 truncate max-w-[110px]">{r.corridor}</td>
+                      <td className="px-1.5 py-1 text-slate-400">
+                        {r.transport_mode === 'leo_satellite'
+                          ? 'LEO'
+                          : r.transport_mode === 'repeater_mesh'
+                            ? 'BSM'
+                            : 'Fiber'}
+                      </td>
+                      <td className={`px-1.5 py-1 text-right ${r.mean_s > 2 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                        {r.mean_s.toFixed(2)}
+                      </td>
+                      <td className="px-1.5 py-1 text-right">{(r.certified_fraction * 100).toFixed(0)}%</td>
+                      <td className="px-1.5 py-1 text-right">{r.decoy_secure_bps.toFixed(0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
