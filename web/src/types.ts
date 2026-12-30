@@ -426,6 +426,23 @@ export interface CorridorBenchmarkResponse {
   summary: Record<string, { mean_certified_fraction: number; corridors_with_positive_key: number }>;
 }
 
+export interface CopilotMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CopilotSuggestedAction {
+  label: string;
+  action: string;
+}
+
+export interface CopilotResponse {
+  answer: string;
+  provider: 'gemini' | 'local-analyzer';
+  model: string;
+  suggested_actions: CopilotSuggestedAction[];
+}
+
 export interface WsPayload {
   type: string;
   snapshot: LabSnapshot;

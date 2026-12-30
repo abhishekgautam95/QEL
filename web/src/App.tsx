@@ -16,6 +16,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Terminal,
   X,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { Bb84Panel } from './components/Bb84Panel';
 import { ChannelsPanel } from './components/ChannelsPanel';
 import { ChshLabPanel } from './components/ChshLabPanel';
+import { CopilotDrawer } from './components/CopilotDrawer';
 import { CovenantsPanel } from './components/CovenantsPanel';
 import { EventFeed } from './components/EventFeed';
 import { GlobeLab } from './components/GlobeLab';
@@ -42,6 +44,7 @@ export default function App() {
   const [eveMode, setEveMode] = useState(false);
   const [qrcOpen, setQrcOpen] = useState(false);
   const [paperOpen, setPaperOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [qrcLocked, setQrcLocked] = useState(false);
   const [pqcKeypair, setPqcKeypair] = useState<PqcWalletKeypair | null>(null);
@@ -422,6 +425,18 @@ export default function App() {
           </div>
           <button
             type="button"
+            onClick={() => setCopilotOpen((v) => !v)}
+            title="Open QEL AI Copilot"
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition-colors border ${
+              copilotOpen
+                ? 'bg-purple-500/20 border-purple-400/50 text-purple-100'
+                : 'glass-pill text-slate-200 hover:border-purple-400/50 hover:text-purple-200'
+            }`}
+          >
+            <Sparkles size={12} className="text-purple-300" /> <span className="hidden md:inline">AI</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setPaperOpen(true)}
             title="Open QEL Whitepaper v2.0 Digest"
             className="glass-pill px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-200 hover:border-cyan-400/50 hover:text-cyan-200 flex items-center gap-1.5 transition-colors"
@@ -778,6 +793,45 @@ export default function App() {
         }}
       />
       <WhitepaperModal open={paperOpen} onClose={() => setPaperOpen(false)} />
+      <CopilotDrawer
+        open={copilotOpen}
+        onClose={() => setCopilotOpen(false)}
+        onAction={(action) => {
+          if (action === 'tab_ledger') {
+            setTab('ledger');
+            return;
+          }
+          if (action === 'benchmark_corridors') {
+            setTab('chsh');
+            void labApi.corridorBenchmark(6, 100).then((b) => {
+              const best = b.summary.leo_satellite;
+              notify(
+                `Benchmark complete: LEO ${(best.mean_certified_fraction * 100).toFixed(0)}% Bell-certified (${b.rows.length} rows).`,
+                'ok'
+              );
+            });
+            return;
+          }
+          if (action === 'decoy_delhi_tokyo') {
+            setTab('bb84');
+            void labApi
+              .decoyAnalysis({
+                sender_id: 'delhi',
+                recipient_id: 'tokyo',
+                transport_mode: 'repeater_mesh',
+                pns_attack: false,
+              })
+              .then((r) => notify(`Decoy Delhi↔Tokyo: ${r.secure_bps_decoy.toFixed(1)} bps (GLLP ${r.secure_bps_gllp.toFixed(1)} bps).`, 'ok'));
+            return;
+          }
+          if (action === 'hybrid_delhi_zurich') {
+            setTab('bb84');
+            void labApi
+              .etsiHybridKey('delhi', 'zurich', 'leo_satellite')
+              .then((r) => notify(`Hybrid CatKDF key derived (${r.key_ID.slice(0, 8)}…).`, 'ok'));
+          }
+        }}
+      />
 
       {helpOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">

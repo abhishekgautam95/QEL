@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .ai import answer_copilot
 from .compliance import build_compliance_report, render_compliance_markdown
 from .config import load_config
 from .crypto import pqc_keygen, pqc_sign, pqc_verify
@@ -27,6 +28,8 @@ from .models import (
     ChshRequest,
     ChshResult,
     ComplianceReportResponse,
+    CopilotRequest,
+    CopilotResponse,
     CorridorBenchmarkResponse,
     CreateChannelRequest,
     CreateCovenantRequest,
@@ -467,6 +470,14 @@ def corridor_benchmark(
         trials=trials,
         shots_per_setting=shots_per_setting,
     )
+
+
+@app.post("/api/ai/copilot", response_model=CopilotResponse)
+def ai_copilot(req: CopilotRequest, request: Request) -> CopilotResponse:
+    eng = _req_engine(request)
+    history = [m.model_dump() for m in req.history]
+    result = answer_copilot(eng, question=req.question, history=history)
+    return CopilotResponse(**result)
 
 
 @app.get("/api/oracle/weather/{node_id}", response_model=WeatherOracleResponse)

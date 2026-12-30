@@ -4,6 +4,8 @@ import {
   ChshQasmBundleResponse,
   ChshResult,
   ComplianceReportResponse,
+  CopilotMessage,
+  CopilotResponse,
   CorridorBenchmarkResponse,
   DecoyAnalysisResponse,
   EtsiKeyContainerResponse,
@@ -218,6 +220,11 @@ export const labApi = {
     http<CorridorBenchmarkResponse>(
       `/api/benchmark/corridors?trials=${encodeURIComponent(trials)}&shots_per_setting=${encodeURIComponent(shots_per_setting)}`
     ),
+  copilot: (question: string, history: CopilotMessage[] = []) =>
+    http<CopilotResponse>('/api/ai/copilot', {
+      method: 'POST',
+      body: JSON.stringify({ question, history }),
+    }),
 };
 
 export function connectLabSocket(

@@ -416,6 +416,28 @@ class CorridorBenchmarkResponse(BaseModel):
     summary: dict[str, dict[str, float | int]]
 
 
+class CopilotMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class CopilotRequest(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    history: list[CopilotMessage] = Field(default_factory=list, max_length=12)
+
+
+class CopilotSuggestedAction(BaseModel):
+    label: str
+    action: str
+
+
+class CopilotResponse(BaseModel):
+    answer: str
+    provider: Literal["gemini", "local-analyzer"]
+    model: str
+    suggested_actions: list[CopilotSuggestedAction] = Field(default_factory=list)
+
+
 class WeatherOracleResponse(BaseModel):
     node_id: str
     city: str

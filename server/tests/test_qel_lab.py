@@ -603,7 +603,7 @@ def test_e91_device_independent_qkd_and_holevo_bound(lab: QELLabEngine) -> None:
     s_leo = lab.run_e91(
         sender_id="delhi",
         recipient_id="san-francisco",
-        num_pairs=600,
+        num_pairs=1200,
         eve_present=False,
         transport_mode="leo_satellite",
     )
@@ -761,5 +761,35 @@ def test_etsi_hybrid_key_and_corridor_benchmark_endpoints(tmp_path: Path, monkey
             assert sdk_hyb["pqc_component_source"] == "client-supplied"
             sdk_bench = sdk.corridor_benchmark(trials=3, shots_per_setting=50)
             assert sdk_bench["trials"] == 3
+    finally:
+        test_db.close()
+
+
+def test_ai_copilot_local_fallback_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "ai.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2, workspace_id="default")
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    try:
+        with TestClient(server_main.app) as client:
+            r1 = client.post(
+                "/api/ai/copilot",
+                json={"question": "Which corridor rescues decoy-state BB84?"},
+            )
+            assert r1.status_code == 200
+            d1 = r1.json()
+            assert d1["provider"] == "local-analyzer"
+            assert "Delhi" in d1["answer"] and "Tokyo" in d1["answer"]
+            assert any(a["action"] == "decoy_delhi_tokyo" for a in d1["suggested_actions"])
+
+            r2 = client.post(
+                "/api/ai/copilot",
+                json={"question": "Summarize my CISO compliance score and gaps"},
+            )
+            assert r2.status_code == 200
+            d2 = r2.json()
+            assert "/100" in d2["answer"]
     finally:
         test_db.close()
