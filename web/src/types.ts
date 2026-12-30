@@ -443,6 +443,24 @@ export interface CopilotResponse {
   suggested_actions: CopilotSuggestedAction[];
 }
 
+export interface TriageFinding {
+  severity: 'info' | 'warn' | 'critical';
+  category: 'healthy' | 'intercept_resend' | 'high_link_loss' | 'chain_integrity' | 'low_key_buffer';
+  corridor: string;
+  detail: string;
+  remediation: string;
+  action?: string | null;
+}
+
+export interface TriageReportResponse {
+  workspace_id: string;
+  status: 'healthy' | 'watch' | 'alert';
+  summary: string;
+  scanned_qkd_runs: number;
+  scanned_chsh_runs: number;
+  findings: TriageFinding[];
+}
+
 export interface WsPayload {
   type: string;
   snapshot: LabSnapshot;

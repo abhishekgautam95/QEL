@@ -85,3 +85,13 @@ Draws a fresh 256-bit ETSI GS QKD 014 key and mixes it with a PQC KEM shared sec
 
 ### `GET /api/benchmark/corridors` — `200 OK`
 Pure-computation Monte-Carlo benchmark (`trials` 3–50, `shots_per_setting` 50–1000) running finite-shot CHSH certification and decoy-state BB84 across all hub pairs and transport modes (`direct_fiber`, `repeater_mesh`, `leo_satellite`). Returns per-corridor rows, recommended transport per corridor, and mode summaries.
+
+---
+
+## v3.6 Additions: QEL AI Copilot & Anomaly Triage
+
+### `POST /api/ai/copilot` — `200 OK`
+Telemetry-grounded QEL assistant. Uses Gemini (`generateContent`) when `GEMINI_API_KEY` is configured (model override via `QEL_GEMINI_MODEL`), and automatically falls back to a deterministic local analyzer when offline or unconfigured. Returns `answer`, `provider` (`"gemini"` | `"local-analyzer"`), `model`, and `suggested_actions`.
+
+### `GET /api/ai/triage` — `200 OK`
+Scans recent BB84/E91 sessions, CHSH runs, ETSI key buffers, and chain audit status, classifying findings into `intercept_resend`, `high_link_loss`, `chain_integrity`, or `low_key_buffer` with overall status (`"healthy"` | `"watch"` | `"alert"`) and remediation actions.

@@ -791,5 +791,29 @@ def test_ai_copilot_local_fallback_endpoint(tmp_path: Path, monkeypatch: pytest.
             assert r2.status_code == 200
             d2 = r2.json()
             assert "/100" in d2["answer"]
+
+            # Clean triage + SDK parity
+            from sdk.qel_sdk import QELClient
+
+            sdk = QELClient(http_client=client)
+            t_clean = sdk.triage()
+            assert t_clean["status"] == "healthy"
+            c_sdk = sdk.copilot("Explain hybrid CatKDF keys")
+            assert c_sdk["provider"] == "local-analyzer"
+
+            # Inject an Eve-compromised BB84 session -> triage escalates to alert
+            test_engine.run_bb84(
+                sender_id="delhi",
+                recipient_id="tokyo",
+                num_qubits=64,
+                eve_present=True,
+                eve_intercept_rate=1.0,
+                transport_mode="leo_satellite",
+            )
+            t_alert = client.get("/api/ai/triage")
+            assert t_alert.status_code == 200
+            ta = t_alert.json()
+            assert ta["status"] == "alert"
+            assert any(f["category"] == "intercept_resend" for f in ta["findings"])
     finally:
         test_db.close()

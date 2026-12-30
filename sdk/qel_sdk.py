@@ -331,3 +331,15 @@ class QELClient:
         """Run Monte-Carlo CHSH and decoy-state BB84 benchmarks across all corridors and transports."""
         q = urllib.parse.urlencode({"trials": int(trials), "shots_per_setting": int(shots_per_setting)})
         return self._request("GET", f"/api/benchmark/corridors?{q}")
+
+    def copilot(self, question: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        """Ask the QEL AI Copilot (Gemini when GEMINI_API_KEY is set, else local telemetry analyzer)."""
+        return self._request(
+            "POST",
+            "/api/ai/copilot",
+            {"question": question, "history": history or []},
+        )
+
+    def triage(self) -> dict[str, Any]:
+        """Run anomaly & attack triage across recent QKD sessions, CHSH runs, and ledger blocks."""
+        return self._request("GET", "/api/ai/triage")

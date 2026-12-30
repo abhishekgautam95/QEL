@@ -438,6 +438,24 @@ class CopilotResponse(BaseModel):
     suggested_actions: list[CopilotSuggestedAction] = Field(default_factory=list)
 
 
+class TriageFinding(BaseModel):
+    severity: Literal["info", "warn", "critical"]
+    category: Literal["healthy", "intercept_resend", "high_link_loss", "chain_integrity", "low_key_buffer"]
+    corridor: str
+    detail: str
+    remediation: str
+    action: str | None = None
+
+
+class TriageReportResponse(BaseModel):
+    workspace_id: str
+    status: Literal["healthy", "watch", "alert"]
+    summary: str
+    scanned_qkd_runs: int
+    scanned_chsh_runs: int
+    findings: list[TriageFinding] = Field(default_factory=list)
+
+
 class WeatherOracleResponse(BaseModel):
     node_id: str
     city: str

@@ -17,6 +17,7 @@ import {
   QuantumCovenant,
   TamperSimulationResponse,
   TransportMode,
+  TriageReportResponse,
   WeatherOracleResponse,
   WsPayload,
 } from '../types';
@@ -225,6 +226,7 @@ export const labApi = {
       method: 'POST',
       body: JSON.stringify({ question, history }),
     }),
+  triage: () => http<TriageReportResponse>('/api/ai/triage'),
 };
 
 export function connectLabSocket(

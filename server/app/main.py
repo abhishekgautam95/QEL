@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .ai import answer_copilot
+from .ai import answer_copilot, run_anomaly_triage
 from .compliance import build_compliance_report, render_compliance_markdown
 from .config import load_config
 from .crypto import pqc_keygen, pqc_sign, pqc_verify
@@ -54,6 +54,7 @@ from .models import (
     ResolveCovenantRequest,
     TamperSimulationResponse,
     TransportMode,
+    TriageReportResponse,
     WeatherOracleResponse,
 )
 
@@ -123,7 +124,7 @@ app = FastAPI(
         "3D Quantum Network Digital Twin, E91 Device-Independent & BB84 QKD, ETSI GS QKD 014 KMS, "
         "Winternitz WOTS+-SHA256 PQC-BFT quorum ledger, and PQC-signed satellite weather covenants."
     ),
-    version="3.5.0",
+    version="3.6.0",
     lifespan=lifespan,
 )
 
@@ -149,7 +150,7 @@ async def _emit(eng: QELLabEngine, event_type: str, extra: dict | None = None) -
 def health() -> dict[str, str | int | list[str]]:
     return {
         "status": "ok",
-        "version": "3.5.0",
+        "version": "3.6.0",
         "pow_difficulty": cfg.pow_difficulty,
         "standards": [
             "ETSI-GS-QKD-014",
@@ -172,7 +173,7 @@ def export_report(request: Request) -> JSONResponse:
     snap = eng.snapshot()
     payload = {
         "schema": "qel-lab-report/v1",
-        "version": "3.5.0",
+        "version": "3.6.0",
         "workspace_id": eng.workspace_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "audit": eng.audit_chain().model_dump(),
@@ -478,6 +479,11 @@ def ai_copilot(req: CopilotRequest, request: Request) -> CopilotResponse:
     history = [m.model_dump() for m in req.history]
     result = answer_copilot(eng, question=req.question, history=history)
     return CopilotResponse(**result)
+
+
+@app.get("/api/ai/triage", response_model=TriageReportResponse)
+def ai_triage(request: Request) -> TriageReportResponse:
+    return TriageReportResponse(**run_anomaly_triage(_req_engine(request)))
 
 
 @app.get("/api/oracle/weather/{node_id}", response_model=WeatherOracleResponse)

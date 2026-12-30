@@ -279,3 +279,88 @@ def answer_copilot(engine: Any, question: str, history: list[dict[str, str]] | N
         "model": "qel-deterministic-v1",
         "suggested_actions": _suggest_actions(q),
     }
+
+
+def run_anomaly_triage(engine: Any) -> dict[str, Any]:
+    """Classify recent QKD, CHSH, and ledger telemetry into actionable security findings."""
+    snap = engine.snapshot()
+    city = {n.id: n.city for n in snap.nodes}
+    findings: list[dict[str, Any]] = []
+
+    if not snap.metrics.chain_valid:
+        findings.append(
+            {
+                "severity": "critical",
+                "category": "chain_integrity",
+                "corridor": "Ledger",
+                "detail": "Chain audit reported hash, Merkle root, or WOTS+-BFT quorum mismatch.",
+                "remediation": "Inspect affected block in the Merkle tab and verify validator keys.",
+                "action": "tab_ledger",
+            }
+        )
+
+    for s in snap.bb84_sessions[:10]:
+        corridor = f"{city.get(s.sender_id, s.sender_id)} ↔ {city.get(s.recipient_id, s.recipient_id)}"
+        if s.status == "compromised" or s.eve_present:
+            chsh_txt = f", CHSH S={s.chsh_s:.2f}" if s.chsh_s is not None else ""
+            findings.append(
+                {
+                    "severity": "critical",
+                    "category": "intercept_resend",
+                    "corridor": corridor,
+                    "detail": (
+                        f"{s.protocol} session {s.session_id[:8]}… aborted "
+                        f"(QBER={s.qber * 100:.1f}%{chsh_txt}, mode={s.transport_mode})."
+                    ),
+                    "remediation": "Discard session key, run decoy-state PNS check, and re-route via LEO FSO.",
+                    "action": "decoy_delhi_tokyo",
+                }
+            )
+
+    for r in snap.chsh_runs[:10]:
+        corridor = f"{city.get(r.sender_id, r.sender_id)} ↔ {city.get(r.recipient_id, r.recipient_id)}"
+        if not r.bell_violated:
+            findings.append(
+                {
+                    "severity": "warn",
+                    "category": "high_link_loss",
+                    "corridor": corridor,
+                    "detail": (
+                        f"CHSH S={r.s_exp:.2f} ≤ 2.0 on {r.transport_mode} "
+                        f"(depolarizing p={r.depolarizing_p:.2f})."
+                    ),
+                    "remediation": "Run corridor benchmark and switch to BSM repeater mesh or 550 km LEO FSO.",
+                    "action": "benchmark_corridors",
+                }
+            )
+
+    if snap.metrics.etsi_available_keys < 2:
+        findings.append(
+            {
+                "severity": "info",
+                "category": "low_key_buffer",
+                "corridor": "ETSI KMS",
+                "detail": f"Only {snap.metrics.etsi_available_keys} unconsumed QKD key(s) buffered for ETSI 014.",
+                "remediation": "Pre-distill BB84/E91 keys or pull a hybrid CatKDF key on demand.",
+                "action": "hybrid_delhi_zurich",
+            }
+        )
+
+    if any(f["severity"] == "critical" for f in findings):
+        status = "alert"
+        summary = f"Alert: {sum(1 for f in findings if f['severity'] == 'critical')} critical anomaly finding(s) detected."
+    elif any(f["severity"] == "warn" for f in findings):
+        status = "watch"
+        summary = f"Watch: {sum(1 for f in findings if f['severity'] == 'warn')} link-loss warning(s) detected."
+    else:
+        status = "healthy"
+        summary = "All scanned QKD sessions, CHSH runs, and ledger blocks look healthy."
+
+    return {
+        "workspace_id": snap.workspace_id,
+        "status": status,
+        "summary": summary,
+        "scanned_qkd_runs": min(10, len(snap.bb84_sessions)),
+        "scanned_chsh_runs": min(10, len(snap.chsh_runs)),
+        "findings": findings[:8],
+    }

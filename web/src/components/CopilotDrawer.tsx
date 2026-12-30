@@ -92,14 +92,50 @@ export function CopilotDrawer({ open, onClose, onAction }: CopilotDrawerProps) {
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
-          aria-label="Close QEL Copilot"
-        >
-          <X size={14} />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void labApi
+                .triage()
+                .then((res) => {
+                  const lines = [
+                    `[${res.status.toUpperCase()}] ${res.summary}`,
+                    ...res.findings.map((f) => `• ${f.severity.toUpperCase()} (${f.corridor}): ${f.detail} → ${f.remediation}`),
+                  ];
+                  const acts = res.findings
+                    .filter((f) => f.action)
+                    .slice(0, 3)
+                    .map((f) => ({ label: f.category.replace('_', ' '), action: f.action! }));
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      role: 'assistant',
+                      provider: 'local-analyzer',
+                      model: 'triage-v1',
+                      content: lines.join('\n'),
+                      actions: acts,
+                    },
+                  ]);
+                })
+                .finally(() => setBusy(false));
+            }}
+            className="px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 font-mono text-[9.5px] disabled:opacity-50"
+            title="Scan recent QKD, CHSH, and ledger telemetry for anomalies"
+          >
+            Triage
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
+            aria-label="Close QEL Copilot"
+          >
+            <X size={14} />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto lab-scroll p-3 space-y-2.5">

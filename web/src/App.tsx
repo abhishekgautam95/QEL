@@ -312,7 +312,7 @@ export default function App() {
             <div className="flex items-center gap-2 leading-none">
               <h1 className="text-[15px] font-semibold tracking-tight text-white">QEL Control Plane</h1>
               <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 font-mono text-[9.5px] font-medium text-cyan-300">
-                v3.5
+                v3.6
               </span>
             </div>
             <p className="text-[10px] font-mono text-slate-400 mt-1">
