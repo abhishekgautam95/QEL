@@ -603,7 +603,7 @@ def test_e91_device_independent_qkd_and_holevo_bound(lab: QELLabEngine) -> None:
     s_leo = lab.run_e91(
         sender_id="delhi",
         recipient_id="san-francisco",
-        num_pairs=360,
+        num_pairs=600,
         eve_present=False,
         transport_mode="leo_satellite",
     )

@@ -694,7 +694,7 @@ def simulate_e91_qkd(
       - Device-Independent security uses the Acin-Pironio-Massar Holevo bound:
             chi(S) = h2((1 + sqrt((S/2)^2 - 1)) / 2),   r_DI = max(0, 1 - h2(QBER) - chi(S)).
     """
-    n = max(96, min(600, int(num_pairs)))
+    n = max(96, min(2400, int(num_pairs)))
     p = max(0.0, min(0.95, float(depolarizing_p)))
     base_vis = 1.0 - p
     rate = max(0.0, min(1.0, float(eve_intercept_rate))) if eve_present else 0.0
