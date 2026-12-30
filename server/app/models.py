@@ -79,6 +79,13 @@ class QuantumChannel(BaseModel):
     collapsed_at: float | None = None
 
 
+class BlockValidatorAttestation(BaseModel):
+    validator_id: str
+    city: str
+    public_key: str
+    signature_preview: str
+
+
 class BlockRecord(BaseModel):
     index: int
     timestamp: float
@@ -86,6 +93,7 @@ class BlockRecord(BaseModel):
     previous_hash: str
     merkle_root: str
     block_hash: str
+    pqc_quorum: list[BlockValidatorAttestation] = Field(default_factory=list)
     transactions: list[LedgerTx]
 
 
@@ -103,6 +111,7 @@ class Bb84Pulse(BaseModel):
 
 class Bb84Session(BaseModel):
     session_id: str
+    protocol: Literal["BB84", "E91"] = "BB84"
     sender_id: str
     recipient_id: str
     transport_mode: TransportMode = "direct_fiber"
@@ -116,6 +125,9 @@ class Bb84Session(BaseModel):
     sifted_length: int
     mismatches: int
     qber: float
+    chsh_s: float | None = None
+    holevo_chi: float | None = None
+    di_key_rate: float | None = None
     threshold: float
     status: Literal["secure", "compromised"]
     key_fingerprint: str | None = None
@@ -322,6 +334,30 @@ class Bb84Request(BaseModel):
     eve_intercept_rate: float = Field(default=1.0, ge=0.0, le=1.0)
     transport_mode: TransportMode = "direct_fiber"
     realistic_optics: bool = False
+
+
+class E91Request(BaseModel):
+    sender_id: str = "delhi"
+    recipient_id: str = "san-francisco"
+    num_pairs: int = Field(default=240, ge=96, le=600)
+    eve_present: bool = False
+    eve_intercept_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    transport_mode: TransportMode = "leo_satellite"
+
+
+class WeatherOracleResponse(BaseModel):
+    node_id: str
+    city: str
+    lat: float
+    lon: float
+    rainfall_30d_mm: float
+    source: str
+    timestamp: float
+    pqc_algorithm: str
+    pqc_public_key: str
+    pqc_message: str
+    pqc_signature_preview: str
+    pqc_verified: bool
 
 
 class ChainAuditResponse(BaseModel):

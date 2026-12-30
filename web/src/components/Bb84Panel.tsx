@@ -20,6 +20,7 @@ interface Bb84PanelProps {
 }
 
 export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelProps) {
+  const [protocol, setProtocol] = useState<'BB84' | 'E91'>('E91');
   const [senderId, setSenderId] = useState('delhi');
   const [recipientId, setRecipientId] = useState('zurich');
   const [transportMode, setTransportMode] = useState<TransportMode>('leo_satellite');
@@ -30,12 +31,35 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
   const [copied, setCopied] = useState(false);
   const [etsiKey, setEtsiKey] = useState<EtsiKeyItem | null>(null);
   const [etsiLoading, setEtsiLoading] = useState(false);
+  const [e91Loading, setE91Loading] = useState(false);
 
   const latest = sessions[0] ?? null;
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (protocol === 'E91') {
+      setE91Loading(true);
+      try {
+        const s = await labApi.runE91({
+          sender_id: senderId,
+          recipient_id: recipientId,
+          num_pairs: Math.max(120, numQubits * 4),
+          eve_present: evePresent,
+          eve_intercept_rate: eveRate,
+          transport_mode: transportMode,
+        });
+        onNotify(
+          `E91 DI-QKD: S=${(s.chsh_s ?? 0).toFixed(2)}, QBER=${(s.qber * 100).toFixed(1)}% (${s.status.toUpperCase()}).`,
+          s.status === 'secure' ? 'ok' : 'err'
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'E91 failed.', 'err');
+      } finally {
+        setE91Loading(false);
+      }
+      return;
+    }
     await onRun({
       sender_id: senderId,
       recipient_id: recipientId,
@@ -67,9 +91,24 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
       <form onSubmit={submit} className="rounded-xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-1.5">
-            <KeyRound size={14} /> BB84 & ETSI QKD 014 KMS
+            <KeyRound size={14} /> E91 DI-QKD, BB84 & ETSI 014
           </h2>
-          <span className="text-[9px] font-mono text-slate-400">Shor-Preskill limit: 11.0%</span>
+          <div className="flex items-center gap-1 font-mono text-[9.5px]">
+            {(['E91', 'BB84'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setProtocol(p)}
+                className={`px-2 py-0.5 rounded border ${
+                  protocol === p
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200 font-semibold'
+                    : 'bg-slate-950 border-slate-800 text-slate-400'
+                }`}
+              >
+                {p === 'E91' ? 'E91 (Entangled)' : 'BB84'}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
@@ -193,10 +232,13 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
 
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || e91Loading}
           className="w-full py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-mono font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
-          <Radio size={13} /> Distill BB84 Session Key
+          <Radio size={13} />{' '}
+          {protocol === 'E91'
+            ? `Distill E91 Device-Independent Key (${Math.max(120, numQubits * 4)} pairs)`
+            : 'Distill BB84 Session Key'}
         </button>
       </form>
 
@@ -247,9 +289,21 @@ export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelP
               )}
             </div>
             <span className="text-[10px] font-mono text-slate-400">
-              {byId.get(latest.sender_id)?.city} ↔ {byId.get(latest.recipient_id)?.city} · {latest.link_loss_db} dB
+              [{latest.protocol ?? 'BB84'}] {byId.get(latest.sender_id)?.city} ↔{' '}
+              {byId.get(latest.recipient_id)?.city} · {latest.link_loss_db} dB
             </span>
           </div>
+
+          {latest.protocol === 'E91' && latest.chsh_s != null && (
+            <div className="rounded-lg bg-slate-950/85 border border-cyan-500/30 px-2.5 py-1.5 text-[9.5px] font-mono flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <span className={latest.chsh_s > 2.0 ? 'text-emerald-300' : 'text-rose-300'}>
+                CHSH S = <strong>{latest.chsh_s.toFixed(3)}</strong> ({latest.chsh_s > 2.0 ? 'DI Certified' : 'No Violation'})
+              </span>
+              <span className="text-slate-400">
+                Holevo χ(E) = {(latest.holevo_chi ?? 1).toFixed(3)} · r_DI = {((latest.di_key_rate ?? 0) * 100).toFixed(1)}%
+              </span>
+            </div>
+          )}
 
           <div className="space-y-1">
             <div className="flex justify-between text-[10px] font-mono tabular-nums">

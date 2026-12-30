@@ -596,3 +596,74 @@ def test_python_sdk_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         test_db.close()
         for ws_eng in list(server_main._workspaces.values()):
             ws_eng.db.close()
+
+
+def test_e91_device_independent_qkd_and_holevo_bound(lab: QELLabEngine) -> None:
+    # Over 550 km LEO satellite, Delhi <-> SF (12,350 km) violates Bell S > 2 and distills DI key
+    s_leo = lab.run_e91(
+        sender_id="delhi",
+        recipient_id="san-francisco",
+        num_pairs=360,
+        eve_present=False,
+        transport_mode="leo_satellite",
+    )
+    assert s_leo.protocol == "E91"
+    assert s_leo.status == "secure"
+    assert s_leo.chsh_s is not None and s_leo.chsh_s > 2.0
+    assert s_leo.holevo_chi is not None and s_leo.holevo_chi < 0.75
+    assert s_leo.final_secret_bits > 0
+
+    # With Eve intercepting entangled pairs, CHSH S collapses below 2.0 -> compromised
+    s_eve = lab.run_e91(
+        sender_id="delhi",
+        recipient_id="san-francisco",
+        num_pairs=300,
+        eve_present=True,
+        eve_intercept_rate=1.0,
+        transport_mode="leo_satellite",
+    )
+    assert s_eve.status == "compromised"
+    assert s_eve.chsh_s is not None and s_eve.chsh_s < 2.0
+
+
+def test_pqc_bft_quorum_block_attestations_and_audit(lab: QELLabEngine) -> None:
+    _, blk = lab.create_channel("delhi", "zurich", amount=35.0, theta_deg=90.0, auto_mine=True)
+    assert blk is not None
+    assert len(blk.pqc_quorum) >= 3
+    assert lab.audit_chain().valid is True
+
+    # Corrupt one validator's WOTS+ public key in SQLite and verify audit_chain detects it
+    import json
+
+    row = lab.db.conn.execute("SELECT pqc_quorum_json FROM blocks WHERE idx = ?", (blk.index,)).fetchone()
+    quorum = json.loads(row["pqc_quorum_json"])
+    quorum[0]["public_key"] = "00" * 16 + ":" + "f" * 64
+    lab.db.conn.execute(
+        "UPDATE blocks SET pqc_quorum_json = ? WHERE idx = ?",
+        (json.dumps(quorum), blk.index),
+    )
+    lab.db.conn.commit()
+
+    audit_after = lab.audit_chain()
+    assert audit_after.valid is False
+    assert any("WOTS+-BFT validator signature invalid" in e for e in audit_after.errors)
+
+
+def test_pqc_signed_weather_oracle_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sdk.qel_sdk import QELClient
+
+    test_db = LabDB(tmp_path / "oracle.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2, workspace_id="default")
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+
+    try:
+        with TestClient(server_main.app) as raw_client:
+            sdk_client = QELClient(http_client=raw_client)
+            oracle = sdk_client.weather_oracle("delhi", live=False)
+            assert oracle["node_id"] == "delhi"
+            assert oracle["pqc_verified"] is True
+            assert oracle["pqc_algorithm"] == "WOTS+-SHA256"
+            assert oracle["rainfall_30d_mm"] > 0
+    finally:
+        test_db.close()

@@ -135,6 +135,14 @@ export function LedgerPanel({
                   Genesis
                 </span>
               )}
+              {blk.pqc_quorum && blk.pqc_quorum.length > 0 && (
+                <span
+                  className="px-1.5 py-0.5 text-[9px] uppercase rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300"
+                  title={`WOTS+-SHA256 BFT Quorum: ${blk.pqc_quorum.map((q) => q.city).join(', ')}`}
+                >
+                  {blk.pqc_quorum.length} WOTS+-BFT
+                </span>
+              )}
             </span>
             <span className="text-[10px] text-slate-400 tabular-nums">nonce: {blk.nonce}</span>
           </div>

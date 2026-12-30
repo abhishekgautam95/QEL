@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
-import { CloudRain, CheckCircle2, FileCode2, ShieldCheck } from 'lucide-react';
-import { HubNode, QuantumCovenant } from '../types';
+import { CloudRain, CheckCircle2, FileCode2, Satellite, ShieldCheck } from 'lucide-react';
+import { labApi } from '../lib/api';
+import { HubNode, QuantumCovenant, WeatherOracleResponse } from '../types';
 
 interface CovenantsPanelProps {
   nodes: HubNode[];
@@ -33,6 +34,8 @@ export function CovenantsPanel({
   const [payout, setPayout] = useState('120');
   const [threshold, setThreshold] = useState('150');
   const [rainfallById, setRainfallById] = useState<Record<string, number>>({});
+  const [oracleById, setOracleById] = useState<Record<string, WeatherOracleResponse>>({});
+  const [fetchingId, setFetchingId] = useState<string | null>(null);
 
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
@@ -136,14 +139,48 @@ export function CovenantsPanel({
                     }
                     className="w-full"
                   />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void onResolve(cov.covenant_id, reading)}
-                    className="w-full py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-mono font-bold text-[11px] uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50"
-                  >
-                    <ShieldCheck size={13} /> Observe Oracle & Collapse
-                  </button>
+                  {oracleById[cov.covenant_id] && (
+                    <div className="rounded-lg bg-emerald-950/25 border border-emerald-500/35 px-2.5 py-1.5 text-[9.5px] font-mono text-emerald-200 space-y-0.5">
+                      <div className="flex items-center justify-between">
+                        <span>WOTS+-SHA256 Oracle Verified</span>
+                        <span className="text-cyan-300">{oracleById[cov.covenant_id].source}</span>
+                      </div>
+                      <div className="text-slate-400 truncate">
+                        sig: {oracleById[cov.covenant_id].pqc_signature_preview}
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busy || fetchingId === cov.covenant_id}
+                      onClick={() => {
+                        setFetchingId(cov.covenant_id);
+                        void labApi
+                          .fetchWeatherOracle(cov.beneficiary_node_id)
+                          .then((res) => {
+                            setOracleById((prev) => ({ ...prev, [cov.covenant_id]: res }));
+                            setRainfallById((prev) => ({
+                              ...prev,
+                              [cov.covenant_id]: Math.round(res.rainfall_30d_mm),
+                            }));
+                          })
+                          .finally(() => setFetchingId(null));
+                      }}
+                      className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/35 text-cyan-200 font-mono text-[10px] flex items-center justify-center gap-1 disabled:opacity-50"
+                    >
+                      <Satellite size={11} />{' '}
+                      {fetchingId === cov.covenant_id ? 'Querying…' : 'Live PQC Oracle'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void onResolve(cov.covenant_id, reading)}
+                      className="py-1.5 px-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-mono font-bold text-[10.5px] uppercase tracking-wide flex items-center justify-center gap-1 disabled:opacity-50"
+                    >
+                      <ShieldCheck size={12} /> Collapse
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="text-[10.5px] font-mono text-slate-300 bg-[#050810]/80 border border-slate-800 rounded-lg px-2.5 py-2 flex items-center gap-1.5">

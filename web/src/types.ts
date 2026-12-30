@@ -72,6 +72,13 @@ export interface QuantumChannel {
   collapsed_at: number | null;
 }
 
+export interface BlockValidatorAttestation {
+  validator_id: string;
+  city: string;
+  public_key: string;
+  signature_preview: string;
+}
+
 export interface BlockRecord {
   index: number;
   timestamp: number;
@@ -79,6 +86,7 @@ export interface BlockRecord {
   previous_hash: string;
   merkle_root: string;
   block_hash: string;
+  pqc_quorum?: BlockValidatorAttestation[];
   transactions: LedgerTx[];
 }
 
@@ -96,6 +104,7 @@ export interface Bb84Pulse {
 
 export interface Bb84Session {
   session_id: string;
+  protocol?: 'BB84' | 'E91';
   sender_id: string;
   recipient_id: string;
   transport_mode: TransportMode;
@@ -109,6 +118,9 @@ export interface Bb84Session {
   sifted_length: number;
   mismatches: number;
   qber: number;
+  chsh_s?: number | null;
+  holevo_chi?: number | null;
+  di_key_rate?: number | null;
   threshold: number;
   status: 'secure' | 'compromised';
   key_fingerprint: string | null;
@@ -340,6 +352,21 @@ export interface ComplianceReportResponse {
   standards_aligned: string[];
   controls: ComplianceControlItem[];
   corridors: ComplianceCorridorItem[];
+}
+
+export interface WeatherOracleResponse {
+  node_id: string;
+  city: string;
+  lat: number;
+  lon: number;
+  rainfall_30d_mm: number;
+  source: string;
+  timestamp: number;
+  pqc_algorithm: string;
+  pqc_public_key: string;
+  pqc_message: string;
+  pqc_signature_preview: string;
+  pqc_verified: boolean;
 }
 
 export interface WsPayload {

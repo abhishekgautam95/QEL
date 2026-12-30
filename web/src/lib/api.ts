@@ -12,6 +12,7 @@ import {
   QuantumCovenant,
   TamperSimulationResponse,
   TransportMode,
+  WeatherOracleResponse,
   WsPayload,
 } from '../types';
 
@@ -169,6 +170,20 @@ export const labApi = {
   exportChshQasm: (thetaDeg: number) =>
     http<ChshQasmBundleResponse>(`/api/qasm/chsh?theta_deg=${encodeURIComponent(thetaDeg)}`),
   complianceReport: () => http<ComplianceReportResponse>('/api/compliance/report'),
+  runE91: (payload: {
+    sender_id: string;
+    recipient_id: string;
+    num_pairs: number;
+    eve_present: boolean;
+    eve_intercept_rate: number;
+    transport_mode?: TransportMode;
+  }) =>
+    http<Bb84Session>('/api/e91', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  fetchWeatherOracle: (nodeId: string) =>
+    http<WeatherOracleResponse>(`/api/oracle/weather/${encodeURIComponent(nodeId)}`),
 };
 
 export function connectLabSocket(

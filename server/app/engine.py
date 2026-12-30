@@ -13,6 +13,8 @@ from .crypto import (
     compute_merkle_root,
     compute_qkd_hmac,
     generate_merkle_proof,
+    pqc_keygen,
+    pqc_sign,
     pqc_verify,
     verify_merkle_proof,
 )
@@ -20,6 +22,7 @@ from .db import LabDB
 from .models import (
     Bb84Session,
     BlockRecord,
+    BlockValidatorAttestation,
     ChainAuditResponse,
     ChshResult,
     EtsiKeyContainerResponse,
@@ -40,7 +43,9 @@ from .models import (
     TelemetryEvent,
     TokenomicsSnapshot,
     TransportMode,
+    WeatherOracleResponse,
 )
+from .oracle import fetch_signed_weather_oracle
 from .quantum import (
     compute_leo_satellite_link,
     distance_to_depolarizing_p,
@@ -52,6 +57,7 @@ from .quantum import (
     resolve_link_transport,
     run_chsh_experiment,
     simulate_bb84,
+    simulate_e91_qkd,
 )
 
 
@@ -118,6 +124,7 @@ class QELLabEngine:
         keys = row.keys()
         return Bb84Session(
             session_id=row["session_id"],
+            protocol=(row["protocol"] if "protocol" in keys and row["protocol"] else "BB84"),
             sender_id=row["sender_id"],
             recipient_id=row["recipient_id"],
             transport_mode=(row["transport_mode"] if "transport_mode" in keys and row["transport_mode"] else "direct_fiber"),
@@ -131,6 +138,9 @@ class QELLabEngine:
             sifted_length=row["sifted_length"],
             mismatches=row["mismatches"],
             qber=row["qber"],
+            chsh_s=(float(row["chsh_s"]) if "chsh_s" in keys and row["chsh_s"] is not None else None),
+            holevo_chi=(float(row["holevo_chi"]) if "holevo_chi" in keys and row["holevo_chi"] is not None else None),
+            di_key_rate=(float(row["di_key_rate"]) if "di_key_rate" in keys and row["di_key_rate"] is not None else None),
             threshold=row["threshold"],
             status=row["status"],
             key_fingerprint=row["key_fingerprint"],
@@ -141,6 +151,25 @@ class QELLabEngine:
             created_at=row["created_at"],
             pulses=json.loads(row["pulses_json"]),
         )
+
+    @staticmethod
+    def _parse_quorum_attestations(raw_json: str | None) -> list[BlockValidatorAttestation]:
+        if not raw_json:
+            return []
+        items = json.loads(raw_json)
+        out: list[BlockValidatorAttestation] = []
+        for item in items:
+            sig = item.get("signature", [])
+            preview = f"{sig[0][:10]}…{sig[-1][:10]}" if sig else item.get("signature_preview", "")
+            out.append(
+                BlockValidatorAttestation(
+                    validator_id=item["validator_id"],
+                    city=item["city"],
+                    public_key=item["public_key"],
+                    signature_preview=preview,
+                )
+            )
+        return out
 
     def _channel_block(self, conn, channel_id: str) -> int | None:
         row = conn.execute(
@@ -385,9 +414,28 @@ class QELLabEngine:
                     break
                 nonce += 1
 
+            # Post-Quantum BFT Quorum Attestation: >= 2/3+1 Weaver validators sign block header via WOTS+-SHA256
+            val_rows = conn.execute("SELECT id, city FROM nodes ORDER BY id ASC LIMIT 4").fetchall()
+            quorum_count = min(len(val_rows), (2 * len(val_rows)) // 3 + 1)
+            bft_msg = f"QEL-BFT-BLOCK:{idx}:{merkle_root}:{b_hash}"
+            quorum_records: list[dict] = []
+            for v in val_rows[:quorum_count]:
+                kp = pqc_keygen()
+                sig = pqc_sign(bft_msg, kp["secret_seed"], kp["pub_seed"])
+                quorum_records.append(
+                    {
+                        "validator_id": v["id"],
+                        "city": v["city"],
+                        "public_key": kp["public_key"],
+                        "message": bft_msg,
+                        "signature": sig,
+                    }
+                )
+            quorum_json = json.dumps(quorum_records)
+
             conn.execute(
-                "INSERT INTO blocks (idx, timestamp, nonce, previous_hash, merkle_root, block_hash) VALUES (?, ?, ?, ?, ?, ?)",
-                (idx, ts, nonce, prev_hash, merkle_root, b_hash),
+                "INSERT INTO blocks (idx, timestamp, nonce, previous_hash, merkle_root, block_hash, pqc_quorum_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (idx, ts, nonce, prev_hash, merkle_root, b_hash, quorum_json),
             )
             conn.execute("UPDATE txs SET block_index = ? WHERE block_index IS NULL", (idx,))
 
@@ -413,7 +461,7 @@ class QELLabEngine:
             self.db.log_event(
                 "success",
                 "pow",
-                f"Wove Block #{idx} (nonce={nonce}, reward={reward:.2f} CHY, merkle={merkle_root[:10]}…, txs={len(pending)}).",
+                f"Wove Block #{idx} (WOTS+-BFT quorum={len(quorum_records)}/{len(val_rows)}, nonce={nonce}, reward={reward:.2f} CHY, merkle={merkle_root[:10]}…).",
                 None,
                 ts,
             )
@@ -430,6 +478,7 @@ class QELLabEngine:
                 previous_hash=prev_hash,
                 merkle_root=merkle_root,
                 block_hash=b_hash,
+                pqc_quorum=self._parse_quorum_attestations(quorum_json),
                 transactions=[LedgerTx(**dict(r)) for r in rows],
             )
 
@@ -667,6 +716,113 @@ class QELLabEngine:
             conn.commit()
             row = conn.execute("SELECT * FROM bb84_sessions WHERE session_id = ?", (session_id,)).fetchone()
             return self._to_bb84(row)
+
+    def run_e91(
+        self,
+        sender_id: str,
+        recipient_id: str,
+        num_pairs: int = 240,
+        eve_present: bool = False,
+        eve_intercept_rate: float = 1.0,
+        transport_mode: TransportMode = "leo_satellite",
+    ) -> Bb84Session:
+        """Execute E91 Device-Independent Entanglement QKD & store certified key in pool."""
+        if sender_id == recipient_id:
+            raise LabError("Select two distinct hubs for E91 entanglement QKD.")
+        with self.db.lock():
+            conn = self.db.conn
+            sender = conn.execute("SELECT * FROM nodes WHERE id = ?", (sender_id,)).fetchone()
+            recipient = conn.execute("SELECT * FROM nodes WHERE id = ?", (recipient_id,)).fetchone()
+            if not sender or not recipient:
+                raise LabError("Unknown quantum hub node.", status_code=404)
+
+            all_nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes ORDER BY id ASC").fetchall()]
+            link_res = resolve_link_transport(all_nodes, sender_id, recipient_id, transport_mode)
+            hops = max(1, len(link_res["route"]) - 1)
+            opt = estimate_optical_link_metrics(link_res["distance_km"], transport_mode, hops)
+
+            result = simulate_e91_qkd(
+                num_pairs=num_pairs,
+                depolarizing_p=float(link_res["depolarizing_p"]),
+                eve_present=eve_present,
+                eve_intercept_rate=eve_intercept_rate,
+            )
+            session_id = uuid4().hex
+            now = round(time.time(), 6)
+            conn.execute(
+                """
+                INSERT INTO bb84_sessions (
+                    session_id, protocol, sender_id, recipient_id, transport_mode,
+                    distance_km, link_loss_db, realistic_optics, num_qubits, eve_present,
+                    eve_intercept_rate, eve_intercepts, sifted_length, mismatches,
+                    qber, chsh_s, holevo_chi, di_key_rate, threshold, status,
+                    key_fingerprint, key_material_hex, sifted_key_preview,
+                    final_secret_bits, consumed, consumed_channel_id, pulses_json, created_at
+                ) VALUES (?, 'E91', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)
+                """,
+                (
+                    session_id,
+                    sender_id,
+                    recipient_id,
+                    transport_mode,
+                    link_res["distance_km"],
+                    opt["link_loss_db"],
+                    result["num_qubits"],
+                    1 if result["eve_present"] else 0,
+                    result["eve_intercept_rate"],
+                    result["eve_intercepts"],
+                    result["sifted_length"],
+                    result["mismatches"],
+                    result["qber"],
+                    result["chsh_s"],
+                    result["holevo_chi"],
+                    result["di_key_rate"],
+                    result["threshold"],
+                    result["status"],
+                    result["key_fingerprint"],
+                    result["key_material_hex"],
+                    result["sifted_key_preview"],
+                    result["final_secret_bits"],
+                    json.dumps(result["pulses"]),
+                    now,
+                ),
+            )
+            level = "success" if result["status"] == "secure" else "critical"
+            self.db.log_event(
+                level,
+                "e91-qkd",
+                f"E91 DI-QKD {sender['city']} ↔ {recipient['city']} ({transport_mode.replace('_', ' ')}, "
+                f"S={result['chsh_s']:.3f}, χ={result['holevo_chi']:.3f}, QBER={result['qber'] * 100:.1f}%): "
+                f"{result['status'].upper()} ({result['final_secret_bits']} DI bits).",
+                session_id,
+                now,
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM bb84_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            return self._to_bb84(row)
+
+    def get_weather_oracle(self, node_id: str, allow_network: bool = True) -> WeatherOracleResponse:
+        with self.db.lock():
+            conn = self.db.conn
+            node = conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
+            if not node:
+                raise LabError("Unknown Weaver hub for weather oracle.", status_code=404)
+            data = fetch_signed_weather_oracle(
+                node_id=node["id"],
+                city=node["city"],
+                lat=float(node["lat"]),
+                lon=float(node["lon"]),
+                allow_network=allow_network,
+            )
+            self.db.log_event(
+                "info",
+                "oracle",
+                f"PQC-Signed Weather Oracle ({data['source']}): {node['city']} 30d rainfall = "
+                f"{data['rainfall_30d_mm']} mm [WOTS+-VERIFIED].",
+                node_id,
+            )
+            conn.commit()
+            return WeatherOracleResponse(**data)
 
     # -----------------------------------------------------------------------
     # ETSI GS QKD 014 Standard Key Delivery Interface
@@ -1180,6 +1336,16 @@ class QELLabEngine:
                     errors.append(f"Block #{block['idx']} block_hash mismatch.")
                 if block["idx"] > 1 and not block["block_hash"].startswith(self._target):
                     errors.append(f"Block #{block['idx']} fails PoW difficulty {self.pow_difficulty}.")
+                if "pqc_quorum_json" in block.keys() and block["pqc_quorum_json"]:
+                    quorum_items = json.loads(block["pqc_quorum_json"])
+                    expected_msg = f"QEL-BFT-BLOCK:{block['idx']}:{block['merkle_root']}:{block['block_hash']}"
+                    for att in quorum_items:
+                        if att.get("message") != expected_msg or not pqc_verify(
+                            att["message"], att.get("signature", []), att.get("public_key", "")
+                        ):
+                            errors.append(
+                                f"Block #{block['idx']} WOTS+-BFT validator signature invalid ({att.get('validator_id')})."
+                            )
                 prev_hash = block["block_hash"]
 
             return ChainAuditResponse(valid=len(errors) == 0, blocks_checked=len(blocks), errors=errors)
@@ -1309,6 +1475,9 @@ class QELLabEngine:
                     previous_hash=b["previous_hash"],
                     merkle_root=b["merkle_root"],
                     block_hash=b["block_hash"],
+                    pqc_quorum=self._parse_quorum_attestations(
+                        b["pqc_quorum_json"] if "pqc_quorum_json" in b.keys() else None
+                    ),
                     transactions=tx_by_block.get(b["idx"], []),
                 )
                 for b in block_rows

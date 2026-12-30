@@ -260,3 +260,28 @@ class QELClient:
 
     def compliance_markdown(self) -> str:
         return self._request("GET", "/api/export/compliance.md", raw_text=True)
+
+    def run_e91(
+        self,
+        sender_id: str,
+        recipient_id: str,
+        num_pairs: int = 240,
+        transport_mode: str = "leo_satellite",
+        eve_present: bool = False,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/e91",
+            {
+                "sender_id": sender_id,
+                "recipient_id": recipient_id,
+                "num_pairs": num_pairs,
+                "transport_mode": transport_mode,
+                "eve_present": eve_present,
+                "eve_intercept_rate": 1.0 if eve_present else 0.0,
+            },
+        )
+
+    def weather_oracle(self, node_id: str, live: bool = True) -> dict[str, Any]:
+        q = "true" if live else "false"
+        return self._request("GET", f"/api/oracle/weather/{urllib.parse.quote(node_id)}?live={q}")

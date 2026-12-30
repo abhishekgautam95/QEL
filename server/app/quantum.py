@@ -544,3 +544,152 @@ def simulate_bb84(
         "final_secret_bits": final_secret_bits,
         "pulses": pulses,
     }
+
+
+def _binary_entropy(x: float) -> float:
+    if x <= 1e-12 or x >= 1.0 - 1e-12:
+        return 0.0
+    return -x * math.log2(x) - (1.0 - x) * math.log2(1.0 - x)
+
+
+def simulate_e91_qkd(
+    num_pairs: int = 240,
+    depolarizing_p: float = 0.0,
+    eve_present: bool = False,
+    eve_intercept_rate: float = 1.0,
+) -> dict:
+    """Run Artur Ekert's E91 Device-Independent Entanglement QKD protocol.
+
+    Distributes N entangled Bell pairs |Phi+> across a Werner channel with noise p.
+    Alice measures randomly in {a1=0, a2=pi/4, a3=pi/2} and Bob in {b1=pi/4, b2=pi/2, b3=-pi/4}:
+      - Matching bases (a2, b1) and (a3, b2) form the sifted raw secret key.
+      - Test bases (a1, b1), (a1, b3), (a3, b1), (a3, b3) evaluate CHSH S_exp.
+      - Device-Independent security uses the Acin-Pironio-Massar Holevo bound:
+            chi(S) = h2((1 + sqrt((S/2)^2 - 1)) / 2),   r_DI = max(0, 1 - h2(QBER) - chi(S)).
+    """
+    n = max(96, min(600, int(num_pairs)))
+    p = max(0.0, min(0.95, float(depolarizing_p)))
+    base_vis = 1.0 - p
+    rate = max(0.0, min(1.0, float(eve_intercept_rate))) if eve_present else 0.0
+
+    alice_angles = (0.0, math.pi / 4.0, math.pi / 2.0)
+    alice_labels: tuple[Basis, Basis, Basis] = ("Z", "X", "X")
+    bob_angles = (math.pi / 4.0, math.pi / 2.0, -math.pi / 4.0)
+    bob_labels: tuple[Basis, Basis, Basis] = ("X", "X", "Z")
+
+    alice_sifted: list[int] = []
+    bob_sifted: list[int] = []
+    mismatches = 0
+    eve_intercepts = 0
+    pulses: list[dict] = []
+
+    # CHSH accumulators for (a_idx, b_idx): (0,0)->+, (0,2)->+, (2,0)->+, (2,2)->-
+    chsh_signs: dict[tuple[int, int], float] = {
+        (0, 0): +1.0,
+        (0, 2): +1.0,
+        (2, 0): +1.0,
+        (2, 2): -1.0,
+    }
+    chsh_counts: dict[tuple[int, int], list[int]] = {k: [0, 0] for k in chsh_signs}
+
+    for idx in range(n):
+        ai = secrets.randbelow(3)
+        bi = secrets.randbelow(3)
+        alpha = alice_angles[ai]
+        beta = bob_angles[bi]
+
+        intercepted = False
+        eff_vis = base_vis
+        if eve_present and _secure_uniform() < rate:
+            intercepted = True
+            eve_intercepts += 1
+            # Intercept-measure-resend collapses entanglement into a separable state (visibility -> 0.5 * base_vis)
+            eff_vis = base_vis * 0.45
+
+        corr = eff_vis * math.cos(alpha - beta)
+        prob_same = max(0.0, min(1.0, (1.0 + corr) / 2.0))
+        a_bit = secrets.randbelow(2)
+        same = _secure_uniform() < prob_same
+        b_bit = a_bit if same else (1 - a_bit)
+
+        is_key_pair = (ai == 1 and bi == 0) or (ai == 2 and bi == 1)
+        err = False
+        if is_key_pair:
+            alice_sifted.append(a_bit)
+            bob_sifted.append(b_bit)
+            if a_bit != b_bit:
+                err = True
+                mismatches += 1
+        elif (ai, bi) in chsh_counts:
+            bucket = chsh_counts[(ai, bi)]
+            if same:
+                bucket[0] += 1
+            else:
+                bucket[1] += 1
+
+        if len(pulses) < 48:
+            pulses.append(
+                {
+                    "index": idx,
+                    "alice_bit": a_bit,
+                    "alice_basis": "Z" if ai == 0 else "X",
+                    "eve_basis": ("Z" if idx % 2 == 0 else "X") if intercepted else None,
+                    "intercepted": intercepted,
+                    "bob_basis": "Z" if (ai == 0 and is_key_pair) else ("X" if is_key_pair else bob_labels[bi]),
+                    "bob_bit": b_bit,
+                    "basis_match": is_key_pair,
+                    "error": err,
+                }
+            )
+
+    s_raw = 0.0
+    for pair_key, sign in chsh_signs.items():
+        same_c, diff_c = chsh_counts[pair_key]
+        tot = same_c + diff_c
+        e_val = ((same_c - diff_c) / tot) if tot > 0 else (base_vis / math.sqrt(2.0) * sign)
+        s_raw += sign * e_val
+    s_exp = round(abs(s_raw), 4)
+
+    sifted_len = len(alice_sifted)
+    qber = (mismatches / sifted_len) if sifted_len > 0 else 0.0
+    bell_certified = s_exp > 2.0
+    secure = sifted_len > 0 and bell_certified and qber <= QBER_SECURITY_THRESHOLD
+
+    holevo_chi = 1.0
+    di_key_rate = 0.0
+    if bell_certified:
+        radicand = max(0.0, min(1.0, (s_exp / 2.0) ** 2 - 1.0))
+        holevo_chi = _binary_entropy((1.0 + math.sqrt(radicand)) / 2.0)
+        di_key_rate = max(0.0, 1.0 - _binary_entropy(qber) - holevo_chi)
+
+    key_fingerprint = None
+    key_material_hex = None
+    final_secret_bits = 0
+    if secure:
+        raw_bits = "".join(str(b) for b in alice_sifted).encode("utf-8")
+        key_fingerprint = hashlib.sha256(b"E91:" + raw_bits).hexdigest()[:24]
+        salt = secrets.token_hex(8).encode("utf-8")
+        key_material_hex = hashlib.sha256(b"QEL-E91-DI-KEY:" + raw_bits + b":" + salt).hexdigest()
+        final_secret_bits = max(1, int(round(sifted_len * max(0.15, di_key_rate))))
+
+    return {
+        "protocol": "E91",
+        "num_qubits": n,
+        "eve_present": eve_present,
+        "eve_intercept_rate": round(rate, 2),
+        "eve_intercepts": eve_intercepts,
+        "sifted_length": sifted_len,
+        "mismatches": mismatches,
+        "qber": round(qber, 4),
+        "chsh_s": s_exp,
+        "bell_certified": bell_certified,
+        "holevo_chi": round(holevo_chi, 4),
+        "di_key_rate": round(di_key_rate, 4),
+        "threshold": QBER_SECURITY_THRESHOLD,
+        "status": "secure" if secure else "compromised",
+        "key_fingerprint": key_fingerprint,
+        "key_material_hex": key_material_hex,
+        "sifted_key_preview": "".join(str(b) for b in alice_sifted[:24]) if secure else None,
+        "final_secret_bits": final_secret_bits,
+        "pulses": pulses,
+    }

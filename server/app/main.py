@@ -30,6 +30,7 @@ from .models import (
     CreateChannelRequest,
     CreateCovenantRequest,
     CreateNodeRequest,
+    E91Request,
     EtsiDecKeysRequest,
     EtsiEncKeysRequest,
     EtsiKeyContainerResponse,
@@ -45,6 +46,7 @@ from .models import (
     ResolveCovenantRequest,
     TamperSimulationResponse,
     TransportMode,
+    WeatherOracleResponse,
 )
 
 from .qasm import generate_channel_qasm3, generate_chsh_qasm3_bundle
@@ -110,10 +112,10 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="QEL — Quantum Network Digital Twin & ETSI QKD / PQC Control Plane",
     description=(
-        "3D Quantum Network Digital Twin, ETSI GS QKD 014 key delivery interface, "
-        "Winternitz WOTS+-SHA256 post-quantum authorization, and Merkle settlement ledger."
+        "3D Quantum Network Digital Twin, E91 Device-Independent & BB84 QKD, ETSI GS QKD 014 KMS, "
+        "Winternitz WOTS+-SHA256 PQC-BFT quorum ledger, and PQC-signed satellite weather covenants."
     ),
-    version="3.2.0",
+    version="3.4.0",
     lifespan=lifespan,
 )
 
@@ -139,9 +141,15 @@ async def _emit(eng: QELLabEngine, event_type: str, extra: dict | None = None) -
 def health() -> dict[str, str | int | list[str]]:
     return {
         "status": "ok",
-        "version": "3.2.0",
+        "version": "3.4.0",
         "pow_difficulty": cfg.pow_difficulty,
-        "standards": ["ETSI-GS-QKD-014", "WOTS+-SHA256-PQC", "CHSH-Horodecki", "BB84-Shor-Preskill"],
+        "standards": [
+            "ETSI-GS-QKD-014",
+            "E91-DI-QKD",
+            "WOTS+-SHA256-PQC",
+            "WOTS+-BFT-Quorum",
+            "OpenQASM-3.0",
+        ],
     }
 
 
@@ -408,6 +416,39 @@ async def run_bb84(req: Bb84Request, request: Request) -> Bb84Session:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     await _emit(eng, "bb84_completed", {"session_id": session.session_id, "status": session.status})
     return session
+
+
+@app.post("/api/e91", response_model=Bb84Session, status_code=201)
+async def run_e91(req: E91Request, request: Request) -> Bb84Session:
+    eng = _req_engine(request)
+    try:
+        session = eng.run_e91(
+            sender_id=req.sender_id,
+            recipient_id=req.recipient_id,
+            num_pairs=req.num_pairs,
+            eve_present=req.eve_present,
+            eve_intercept_rate=req.eve_intercept_rate,
+            transport_mode=req.transport_mode,
+        )
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    await _emit(eng, "bb84_completed", {"session_id": session.session_id, "status": session.status})
+    return session
+
+
+@app.get("/api/oracle/weather/{node_id}", response_model=WeatherOracleResponse)
+async def fetch_weather_oracle(
+    node_id: str,
+    request: Request,
+    live: bool = Query(default=True),
+) -> WeatherOracleResponse:
+    eng = _req_engine(request)
+    try:
+        res = eng.get_weather_oracle(node_id=node_id, allow_network=live)
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    await _emit(eng, "oracle_fetched", {"node_id": node_id})
+    return res
 
 
 # ---------------------------------------------------------------------------

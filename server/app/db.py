@@ -99,7 +99,8 @@ class LabDB:
                 nonce INTEGER NOT NULL,
                 previous_hash TEXT NOT NULL,
                 merkle_root TEXT NOT NULL,
-                block_hash TEXT NOT NULL
+                block_hash TEXT NOT NULL,
+                pqc_quorum_json TEXT NOT NULL DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS channels (
                 channel_id TEXT PRIMARY KEY,
@@ -140,6 +141,7 @@ class LabDB:
             );
             CREATE TABLE IF NOT EXISTS bb84_sessions (
                 session_id TEXT PRIMARY KEY,
+                protocol TEXT NOT NULL DEFAULT 'BB84',
                 sender_id TEXT NOT NULL,
                 recipient_id TEXT NOT NULL,
                 transport_mode TEXT NOT NULL DEFAULT 'direct_fiber',
@@ -153,6 +155,9 @@ class LabDB:
                 sifted_length INTEGER NOT NULL,
                 mismatches INTEGER NOT NULL,
                 qber REAL NOT NULL,
+                chsh_s REAL,
+                holevo_chi REAL,
+                di_key_rate REAL,
                 threshold REAL NOT NULL,
                 status TEXT NOT NULL,
                 key_fingerprint TEXT,
@@ -211,6 +216,7 @@ class LabDB:
         """Non-destructively migrate older SQLite schemas in-place."""
         migrations: dict[str, list[tuple[str, str]]] = {
             "nodes": [("locked_balance", "REAL NOT NULL DEFAULT 0.0")],
+            "blocks": [("pqc_quorum_json", "TEXT NOT NULL DEFAULT '[]'")],
             "channels": [
                 ("qkd_auth_tag", "TEXT"),
                 ("pqc_sig_verified", "INTEGER NOT NULL DEFAULT 0"),
@@ -220,10 +226,14 @@ class LabDB:
                 ("route_json", "TEXT NOT NULL DEFAULT '[]'"),
             ],
             "bb84_sessions": [
+                ("protocol", "TEXT NOT NULL DEFAULT 'BB84'"),
                 ("transport_mode", "TEXT NOT NULL DEFAULT 'direct_fiber'"),
                 ("distance_km", "REAL NOT NULL DEFAULT 0.0"),
                 ("link_loss_db", "REAL NOT NULL DEFAULT 0.0"),
                 ("realistic_optics", "INTEGER NOT NULL DEFAULT 0"),
+                ("chsh_s", "REAL"),
+                ("holevo_chi", "REAL"),
+                ("di_key_rate", "REAL"),
                 ("key_material_hex", "TEXT"),
                 ("final_secret_bits", "INTEGER NOT NULL DEFAULT 0"),
                 ("consumed", "INTEGER NOT NULL DEFAULT 0"),
