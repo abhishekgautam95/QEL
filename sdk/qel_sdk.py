@@ -285,3 +285,49 @@ class QELClient:
     def weather_oracle(self, node_id: str, live: bool = True) -> dict[str, Any]:
         q = "true" if live else "false"
         return self._request("GET", f"/api/oracle/weather/{urllib.parse.quote(node_id)}?live={q}")
+
+    def decoy_analysis(
+        self,
+        sender_id: str,
+        recipient_id: str,
+        transport_mode: str = "leo_satellite",
+        mu: float = 0.5,
+        nu: float = 0.1,
+        pns_attack: bool = False,
+    ) -> dict[str, Any]:
+        """Run weak+vacuum decoy-state BB84 analysis with optional PNS attack simulation."""
+        return self._request(
+            "POST",
+            "/api/qkd/decoy-analysis",
+            {
+                "sender_id": sender_id,
+                "recipient_id": recipient_id,
+                "transport_mode": transport_mode,
+                "mu": mu,
+                "nu": nu,
+                "pns_attack": pns_attack,
+            },
+        )
+
+    def etsi_hybrid_key(
+        self,
+        master_sae: str,
+        slave_sae: str,
+        transport_mode: str = "leo_satellite",
+        pqc_shared_secret_hex: str | None = None,
+    ) -> dict[str, Any]:
+        """Derive a hybrid QKD + PQC key via the ETSI TS 103 744-inspired CatKDF combiner."""
+        q = urllib.parse.urlencode({"master_sae_id": master_sae})
+        body: dict[str, Any] = {"transport_mode": transport_mode}
+        if pqc_shared_secret_hex is not None:
+            body["pqc_shared_secret_hex"] = pqc_shared_secret_hex
+        return self._request(
+            "POST",
+            f"/api/v1/keys/{urllib.parse.quote(slave_sae)}/hybrid_key?{q}",
+            body,
+        )
+
+    def corridor_benchmark(self, trials: int = 12, shots_per_setting: int = 200) -> dict[str, Any]:
+        """Run Monte-Carlo CHSH and decoy-state BB84 benchmarks across all corridors and transports."""
+        q = urllib.parse.urlencode({"trials": int(trials), "shots_per_setting": int(shots_per_setting)})
+        return self._request("GET", f"/api/benchmark/corridors?{q}")

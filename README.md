@@ -55,6 +55,7 @@ When `web/dist/` exists, FastAPI serves both the compiled SPA and all `/api/*`, 
 | **E91 / Horodecki CHSH Certifier** | Empirical shot-by-shot CHSH Bell-inequality testing ($S > 2.0$ vs $2\sqrt{2}$ Tsirelson bound) across fiber, BSM swaps, and LEO satellite passes. |
 | **Quantum Covenants** | Bilateral escrowed parametric contracts (seeded with *Anjali's Monsoon Crop Insurance*) resolved atomically against weather oracle thresholds. |
 | **Multi-Tenant URL Sandboxes** | Click **Fork Sandbox** (`?ws=sbx-...` / `X-QEL-Workspace` header) to spin up isolated SQLite + WebSocket team workspaces for concurrent demos. |
+| **Decoy-State BB84 & Hybrid CatKDF** | `POST /api/qkd/decoy-analysis` (weak + vacuum decoy GYS estimator with PNS attack exposure), `POST /api/v1/keys/{SAE}/hybrid_key` (HKDF-SHA256 CatKDF combiner for QKD + PQC secrets), and `GET /api/benchmark/corridors` (Monte-Carlo CHSH + decoy benchmark). |
 
 ### 6 One-Click Guided Scenarios
 Open **Scenarios** in the top bar to run:

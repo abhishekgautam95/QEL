@@ -750,5 +750,16 @@ def test_etsi_hybrid_key_and_corridor_benchmark_endpoints(tmp_path: Path, monkey
             assert bench["classical_bound"] == 2.0
             assert len(bench["rows"]) > 0
             assert set(bench["summary"].keys()) == {"direct_fiber", "repeater_mesh", "leo_satellite"}
+
+            # Python SDK wrappers for the same three endpoints
+            from sdk.qel_sdk import QELClient
+
+            sdk = QELClient(http_client=client)
+            sdk_decoy = sdk.decoy_analysis("delhi", "tokyo", transport_mode="repeater_mesh", pns_attack=True)
+            assert sdk_decoy["pns_detected"] is True
+            sdk_hyb = sdk.etsi_hybrid_key("sae-delhi", "sae-zurich", pqc_shared_secret_hex="cd" * 32)
+            assert sdk_hyb["pqc_component_source"] == "client-supplied"
+            sdk_bench = sdk.corridor_benchmark(trials=3, shots_per_setting=50)
+            assert sdk_bench["trials"] == 3
     finally:
         test_db.close()
