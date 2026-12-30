@@ -25,4 +25,16 @@ print(qasm_bundle["combined_qasm3"])
 # 4. Generate Enterprise CISO Quantum-Readiness Score & Markdown Audit
 audit = client.compliance_report()
 print(f"Readiness: {audit['readiness_score']}/100 ({audit['readiness_tier']})")
+
+# 5. Decoy-State BB84 & Photon-Number-Splitting (PNS) attack analysis
+decoy = client.decoy_analysis("delhi", "tokyo", transport_mode="repeater_mesh", pns_attack=True)
+print("PNS detected:", decoy["pns_detected"], "|", decoy["verdict"])
+
+# 6. Hybrid QKD + PQC key via ETSI TS 103 744-inspired CatKDF combiner
+hyb = client.etsi_hybrid_key("sae-delhi", "sae-zurich", transport_mode="leo_satellite")
+print("Hybrid key:", hyb["hybrid_key"])
+
+# 7. Monte-Carlo CHSH & decoy-state benchmark across all corridors and transports
+bench = client.corridor_benchmark(trials=12, shots_per_setting=200)
+print("Summary:", bench["summary"])
 ```
