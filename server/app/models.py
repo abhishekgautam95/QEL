@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 ChannelState = Literal["superposed", "confirmed", "voided", "intercepted"]
 MeasurementMode = Literal["born", "force_00", "force_11"]
 EventLevel = Literal["quantum", "info", "success", "warn", "critical"]
+TransportMode = Literal["direct_fiber", "repeater_mesh", "leo_satellite"]
 
 
 class HubNode(BaseModel):
@@ -16,6 +17,7 @@ class HubNode(BaseModel):
     lat: float
     lon: float
     balance: float
+    locked_balance: float = 0.0
     role: str
 
 
@@ -61,6 +63,12 @@ class QuantumChannel(BaseModel):
     amount: float
     asset_id: str | None = None
     qkd_session_id: str | None = None
+    qkd_auth_tag: str | None = None
+    pqc_sig_verified: bool = False
+    pqc_public_key: str | None = None
+    transport_mode: TransportMode = "direct_fiber"
+    depolarizing_p: float = 0.0
+    route: list[str] = Field(default_factory=list)
     theta_deg: float
     statevector: StatevectorSnapshot
     state: ChannelState
@@ -97,6 +105,10 @@ class Bb84Session(BaseModel):
     session_id: str
     sender_id: str
     recipient_id: str
+    transport_mode: TransportMode = "direct_fiber"
+    distance_km: float = 0.0
+    link_loss_db: float = 0.0
+    realistic_optics: bool = False
     num_qubits: int
     eve_present: bool
     eve_intercept_rate: float
@@ -109,6 +121,8 @@ class Bb84Session(BaseModel):
     key_fingerprint: str | None = None
     sifted_key_preview: str | None = None
     final_secret_bits: int = 0
+    consumed: bool = False
+    consumed_channel_id: str | None = None
     created_at: float
     pulses: list[Bb84Pulse]
 
@@ -138,6 +152,7 @@ class ChshResult(BaseModel):
     run_id: str
     sender_id: str
     recipient_id: str
+    transport_mode: TransportMode = "direct_fiber"
     distance_km: float
     use_repeaters: bool
     repeater_path: list[str] = Field(default_factory=list)
@@ -165,11 +180,15 @@ class LinkNoiseInfo(BaseModel):
     distance_km: float
     noise_direct_p: float
     noise_repeater_p: float
+    noise_satellite_p: float = 0.0
     max_s_direct: float
     max_s_repeater: float
+    max_s_satellite: float = 0.0
     repeater_path: list[str]
     repeater_swaps: int
     repeater_distance_km: float
+    satellite_loss_db: float = 0.0
+    satellite_oisl_hops: int = 0
 
 
 class ChshRequest(BaseModel):
@@ -178,6 +197,7 @@ class ChshRequest(BaseModel):
     theta_deg: float = Field(default=90.0, ge=0.0, le=180.0)
     shots_per_setting: int = Field(default=400, ge=50, le=5000)
     use_repeaters: bool = False
+    transport_mode: TransportMode | None = None
     manual_noise_p: float | None = Field(default=None, ge=0.0, le=0.95)
 
 
@@ -216,6 +236,7 @@ class ResolveCovenantRequest(BaseModel):
 class TokenomicsSnapshot(BaseModel):
     supply_cap_chy: float
     circulating_chy: float
+    locked_escrow_chy: float = 0.0
     woven_rewards_chy: float
     current_reward_chy: float
     base_reward_chy: float
@@ -231,14 +252,17 @@ class LabMetrics(BaseModel):
     confirmed_channels: int
     voided_channels: int
     intercepted_channels: int
+    pqc_verified_channels: int = 0
     bb84_runs: int
     bb84_compromised: int
+    etsi_available_keys: int = 0
     chsh_runs: int
     superposed_covenants: int
     chain_valid: bool
 
 
 class LabSnapshot(BaseModel):
+    workspace_id: str = "default"
     nodes: list[HubNode]
     assets: list[QuantumAsset]
     channels: list[QuantumChannel]
@@ -261,7 +285,11 @@ class CreateChannelRequest(BaseModel):
     asset_id: str | None = None
     qkd_session_id: str | None = None
     use_repeaters: bool = False
+    transport_mode: TransportMode | None = None
     auto_mine: bool = True
+    pqc_public_key: str | None = None
+    pqc_message: str | None = None
+    pqc_signature: list[str] | None = None
 
 
 class MeasureChannelRequest(BaseModel):
@@ -289,9 +317,11 @@ class CreateNodeRequest(BaseModel):
 class Bb84Request(BaseModel):
     sender_id: str = "delhi"
     recipient_id: str = "zurich"
-    num_qubits: int = Field(default=32, ge=16, le=64)
+    num_qubits: int = Field(default=32, ge=16, le=128)
     eve_present: bool = False
     eve_intercept_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    transport_mode: TransportMode = "direct_fiber"
+    realistic_optics: bool = False
 
 
 class ChainAuditResponse(BaseModel):
@@ -317,3 +347,50 @@ class MerkleProofResponse(BaseModel):
     merkle_root: str
     proof: list[dict[str, str]]
     verified: bool
+
+
+# ---------------------------------------------------------------------------
+# ETSI GS QKD 014 (REST-based Key Delivery API) Standard Schemas
+# ---------------------------------------------------------------------------
+
+
+class EtsiStatusResponse(BaseModel):
+    source_KME_ID: str
+    target_KME_ID: str
+    master_SAE_ID: str
+    slave_SAE_ID: str
+    key_size: int = 256
+    stored_key_count: int
+    max_key_count: int = 64
+    max_key_per_request: int = 8
+    max_key_size: int = 256
+    min_key_size: int = 256
+
+
+class EtsiEncKeysRequest(BaseModel):
+    number: int = Field(default=1, ge=1, le=8)
+    size: int = Field(default=256, ge=256, le=256)
+    transport_mode: TransportMode = "leo_satellite"
+
+
+class EtsiKeyItem(BaseModel):
+    key_ID: str
+    key: str
+
+
+class EtsiKeyContainerResponse(BaseModel):
+    keys: list[EtsiKeyItem]
+
+
+class EtsiKeyIdRef(BaseModel):
+    key_ID: str
+
+
+class EtsiDecKeysRequest(BaseModel):
+    key_IDs: list[EtsiKeyIdRef]
+
+
+class PqcVerifyRequest(BaseModel):
+    message: str
+    public_key: str
+    signature: list[str]

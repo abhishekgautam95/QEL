@@ -1,4 +1,4 @@
-# QEL Lab — Quantum Entanglement Ledger
+# QEL — Quantum Network Digital Twin & ETSI QKD / PQC Control Plane
 
 [![CI](https://github.com/abhishekgautam95/QEL/actions/workflows/ci.yml/badge.svg)](https://github.com/abhishekgautam95/QEL/actions/workflows/ci.yml)
 ![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)
@@ -7,9 +7,9 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-WebGL-000000?logo=three.js&logoColor=white)
 
-An interactive **Quantum Entanglement Ledger** lab that combines a pure-Python **2-qubit Bell-state, CHSH & BB84 QKD simulator** with a **verifiable SHA-256 Proof-of-Work & Merkle-tree ledger**, **distance-based Werner fiber noise**, and a **3D global network visualizer**.
+**QEL (`v3.2`)** is a full-stack **3D Quantum Network Digital Twin, ETSI GS QKD 014 Key Management Control Plane, and Post-Quantum Verifiable Settlement Ledger**. It combines pure-Python 2-qubit Bell-state, Horodecki CHSH, and BB84 QKD physics across **Direct Fiber, Dijkstra BSM Repeaters, and 550 km LEO Quantum Satellites** with **Winternitz WOTS+-SHA256** post-quantum signatures, **WebAuthn** hardware enclave binding, atomic escrow accounting, and multi-tenant sandboxes.
 
-> **Disclaimer:** QEL Lab simulates quantum mechanics, QKD, and ledger consensus locally in software for education, visualization, and experimentation. It does **not** perform physical quantum communication or provide production cryptographic guarantees.
+> **Simulation Notice:** Quantum statevectors, optical attenuation, LEO free-space downlinks, and BB84 pulses are simulated classically in software for network architecture planning, ETSI API integration testing, and R&D prototyping. Winternitz WOTS+-SHA256 post-quantum signatures, HMAC-SHA256 tags, and SHA-256 Merkle proofs are executed with real cryptographic primitives.
 
 ---
 
@@ -18,19 +18,21 @@ An interactive **Quantum Entanglement Ledger** lab that combines a pure-Python *
 ```mermaid
 flowchart LR
     subgraph Browser["Web Client (web/)"]
-        Globe["3D Globe (Three.js)\nFresnel Glow + Photon Arcs"]
-        Panels["Workbench Tabs\nCh · Bell · BB84 · Merkle · Stats · Log"]
+        Globe["3D Globe + LEO Constellation\nFiber · BSM Mesh · 550 km FSO"]
+        Keystone["QRC Keystone\nWebAuthn + WOTS+-SHA256 PQC"]
+        Panels["Workbench Tabs\nCh · Cov · Bell · QKD · Merkle · Stats · Log"]
     end
 
-    subgraph Server["FastAPI Server (server/)"]
-        API["REST API (/api/*)\n& WebSocket (/ws)"]
-        Engine["QELLabEngine"]
-        Quantum["quantum.py\nStatevector · Werner Noise\nCHSH · BB84 QKD"]
-        Crypto["crypto.py\nSHA-256 PoW · Merkle Proofs"]
-        DB[("SQLite (WAL)\nserver/data/qel_lab.db")]
+    subgraph Server["FastAPI Control Plane (server/)"]
+        API["REST (/api/*), ETSI QKD 014 (/api/v1/keys/*)\n& Scoped WebSockets (/ws)"]
+        Engine["QELLabEngine\nMulti-Tenant Workspaces + Atomic Escrow"]
+        Quantum["quantum.py\nStatevector · Fiber/BSM/LEO FSO\nHorodecki CHSH · BB84 Distillation"]
+        Crypto["crypto.py\nWOTS+-SHA256 PQC · QKD-HMAC · Merkle Proofs"]
+        DB[("SQLite (WAL)\nDefault + Sandbox DBs")]
     end
 
-    Globe <-->|JSON / Live Snapshots| API
+    Globe <-->|Live Snapshots| API
+    Keystone -->|67-Chain PQC Signatures| API
     Panels <-->|REST + WS Broadcast| API
     API --> Engine
     Engine --> Quantum
@@ -38,29 +40,30 @@ flowchart LR
     Engine --> DB
 ```
 
-When `web/dist/` exists, FastAPI serves both the compiled SPA and the `/api/*` + `/ws` endpoints from a **single origin** (`:8000`).
+When `web/dist/` exists, FastAPI serves both the compiled SPA and all `/api/*`, `/api/v1/keys/*`, and `/ws` endpoints from a **single origin** (`:8000`).
 
 ---
 
-## Key Features
+## Key Capabilities
 
-| Area | What It Does |
+| Module | What It Delivers |
 | --- | --- |
-| **Ch (Channels)** | Prepare tunable $\lvert\psi(\theta)\rangle = \text{CNOT}(0 \to 1)(R_y(\theta) \otimes I)\lvert 00\rangle$ **Chhaya (CHY)** transfer channels (**Anima** / **Corpus** legs) between **Weaver** nodes with a live SVG circuit, Bloch sphere, Werner noise `D(p)`, Born-rule collapse, or Eve interception. |
-| **Cov (Quantum Covenants)** | Seeded with *Anjali's Monsoon Crop Insurance* — hold premiums & payouts in superposition and collapse to `PAYOUT` or `PREMIUM RETAINED` from a simulated satellite weather oracle. |
-| **QRC Wallet (The Keystone)** | Interactive bio-integrated wallet prototype (`QRC` header button) with local cardiac/neural resonance waveform and simulated local SHA-256 authorization lock. |
-| **Bell (CHSH Lab)** | Run empirical shot-by-shot CHSH Bell-inequality tests at optimal Horodecki angles across real great-circle hub distances. Toggle **Quantum Repeaters** to lift long-haul routes (e.g., Delhi ↔ San Francisco) back above the classical LHV limit ($S > 2.0$). |
-| **BB84 (QKD)** | Execute `Z`/`X` basis-sifted key exchanges with optional **Eve intercept-resend** interference, live **QBER gauge** vs the `11.0%` Shor-Preskill limit, per-pulse basis grid, and bind secure key fingerprints to channels. |
-| **Merkle (Ledger)** | Inspect PoW nonces, block hashes, and binary Merkle roots. Verify per-transaction **Merkle inclusion proofs** and run a non-destructive **Tamper Test** (`+9999 Q` forged clone) without corrupting live history. |
-| **Stats (Analytics & Topology)** | View collapse distributions, **CHSH $S$** and **BB84 QBER** history charts, and dynamically add/remove custom quantum hubs (up to 12 total) directly on the 3D globe. |
-| **Log (Telemetry)** | Real-time filterable event stream (`quantum`, `success`, `warn`, `critical`) broadcast over WebSockets. |
+| **3D Multi-Medium Digital Twin** | Compare **Direct Fiber**, **Dijkstra BSM Repeater Meshes**, and **550 km LEO Quantum Satellite FSO** links across global hubs with animated orbital satellites and photon arcs. |
+| **ETSI GS QKD 014 KMS API** | Drop-in enterprise REST interface (`/api/v1/keys/{SAE}/status`, `/enc_keys`, `/dec_keys`) issuing base64 256-bit privacy-amplified QKD keys with strict one-time key consumption. |
+| **QRC Keystone (WebAuthn + PQC)** | Hardware platform biometric challenge (`PublicKeyCredential`) unlocking a client-side **67-chain Winternitz WOTS+-SHA256** post-quantum signer verified on the backend with automatic one-time key rotation. |
+| **Atomic Escrow & QKD-HMAC Channels** | Locks `locked_balance` during superposition (preventing double-spend races), binds unconsumed endpoint-matched BB84 keys via `HMAC-SHA256`, and preserves Werner link noise `p` through Born collapse. |
+| **E91 / Horodecki CHSH Certifier** | Empirical shot-by-shot CHSH Bell-inequality testing ($S > 2.0$ vs $2\sqrt{2}$ Tsirelson bound) across fiber, BSM swaps, and LEO satellite passes. |
+| **Quantum Covenants** | Bilateral escrowed parametric contracts (seeded with *Anjali's Monsoon Crop Insurance*) resolved atomically against weather oracle thresholds. |
+| **Multi-Tenant URL Sandboxes** | Click **Fork Sandbox** (`?ws=sbx-...` / `X-QEL-Workspace` header) to spin up isolated SQLite + WebSocket team workspaces for concurrent demos. |
 
-### 4 One-Click Guided Scenarios
-Open the **Scenarios** dropdown in the top header bar to run:
-1. **Secure Bell Transfer** — `BB84 → Bell channel → Merkle PoW mine → Born collapse`
-2. **Eve Intercept Attack** — `Tokyo ↔ San Francisco` BB84 exchange with Eve enabled
-3. **Direct vs Repeater CHSH** — Back-to-back `Delhi ↔ San Francisco` comparison ($S < 2$ vs $S > 2$)
-4. **Merkle Tamper Audit** — Mined block check + non-destructive forged-amount detection
+### 6 One-Click Guided Scenarios
+Open **Scenarios** in the top bar to run:
+1. **LEO Satellite + WOTS+ PQC Settlement** — `550 km LEO FSO BB84 → 67-chain WOTS+ PQC signature → QKD-HMAC escrow → Merkle PoW → Settle`
+2. **Fiber vs LEO Satellite CHSH** — Back-to-back `Delhi ↔ San Francisco` (`12,350 km`) Bell certification ($S < 2$ on unrepeated fiber vs $S > 2.5$ via LEO FSO)
+3. **BSM Mesh QKD-HMAC Transfer** — Multi-hop repeater key distillation + authenticated Bell channel
+4. **Priya → Ravi Cross-Border** — `Delhi → New York` instant cross-border escrow settlement
+5. **Eve Intercept Attack** — `Tokyo ↔ San Francisco` BB84 eavesdropping (`QBER > 11%` auto-abort)
+6. **Merkle Tamper Audit** — Mined block audit + non-destructive `+9999 CHY` forged leaf detection
 
 ---
 
@@ -102,66 +105,21 @@ Open **`http://localhost:8000`** (persists SQLite data in the `qel_data` volume)
 
 ---
 
-## Configuration
-
-Copy `.env.example` to `.env` to customize defaults:
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `QEL_HOST` | `0.0.0.0` | Bind address for Uvicorn |
-| `QEL_PORT` | `8000` | Server port |
-| `QEL_DB_PATH` | `server/data/qel_lab.db` | Path to SQLite database file |
-| `QEL_POW_DIFFICULTY` | `2` | Required leading zeros for SHA-256 block PoW (`1`–`5`) |
-| `QEL_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed CORS origins |
-
----
-
 ## Testing & Verification
 
 ```bash
-# Backend unit, physics, crypto, persistence & WebSocket tests
+# Backend physics, WOTS+ PQC, escrow, LEO satellite, ETSI QKD 014 & multi-workspace tests (14 tests)
 cd server && ../.venv/bin/pytest -v
 
-# Frontend TypeScript check & production build (code-split vendor chunks)
+# Frontend TypeScript check & production build
 cd web && npm run typecheck && npm run build
 ```
 
 ---
 
-## Deep-Dive Documentation
+## Documentation Suite
 
-- **[QEL Whitepaper (by Abhishek)](WHITEPAPER.md)** — Full vision paper covering *Chhaya (CHY)*, *Anima/Corpus* pairs, *QRC Wallets*, *Quantum Covenants*, and the *Project Chimera* roadmap.
-- **[Architecture & Data Flow](docs/ARCHITECTURE.md)** — Backend layers, SQLite schema, immutable Merkle commitment design, and 3D globe rendering.
-- **[Quantum Math & Noise Model](docs/QUANTUM_MATH.md)** — Statevector equations, Werner fiber attenuation, Horodecki CHSH sampling, and BB84 QBER derivations.
-- **[REST & WebSocket API Reference](docs/API.md)** — Every endpoint, request/response contract, status codes, and `curl` examples.
-- **[Contributing Guide](CONTRIBUTING.md)** — Local workflow, code quality checks, and PR guidelines.
-
----
-
-## Project Layout
-
-```text
-QEL/
-├── server/
-│   ├── app/
-│   │   ├── config.py        # Environment configuration
-│   │   ├── quantum.py       # Statevector, Werner noise, CHSH & BB84 QKD
-│   │   ├── crypto.py        # SHA-256 PoW, Merkle roots & proofs
-│   │   ├── models.py        # Pydantic v2 schemas
-│   │   ├── db.py            # SQLite WAL persistence & seed data
-│   │   ├── engine.py        # Core QELLabEngine coordinator
-│   │   ├── hub.py           # WebSocket broadcast manager
-│   │   └── main.py          # FastAPI routes + SPA static serving
-│   └── tests/
-│       └── test_qel_lab.py  # 8 automated unit & integration tests
-├── web/
-│   └── src/
-│       ├── lib/api.ts       # Typed REST client & reconnecting WS hook
-│       └── components/      # GlobeLab, ChannelsPanel, ChshLabPanel, Bb84Panel,
-│                            # LedgerPanel, AnalyticsPanel, EventFeed, QuantumCircuitSvg
-├── docs/                    # Architecture, Quantum Math & API references
-├── .github/workflows/ci.yml # GitHub Actions CI (pytest + typecheck + build)
-├── Dockerfile               # Multi-stage production container
-├── docker-compose.yml       # Compose service with persistent SQLite volume
-└── start.sh                 # Single-origin build & launch helper
-```
+- **[QEL Whitepaper v2.0](WHITEPAPER.md)** — No-Communication-compliant physics architecture, ETSI QKD 014 / PQC control plane wedge, and commercialization roadmap.
+- **[Architecture & Data Flow](docs/ARCHITECTURE.md)** — Immutable Merkle commitments, atomic escrow schema, and 3D WebGL projection.
+- **[Quantum Math, LEO Optics & PQC](docs/QUANTUM_MATH.md)** — Statevector equations, Werner fiber vs LEO satellite link budgets, Horodecki CHSH, BB84 distillation, and WOTS+-SHA256 math.
+- **[REST, ETSI QKD 014 & WebSocket API](docs/API.md)** — Complete endpoint reference including `/api/v1/keys/*`, `/api/pqc/*`, and `X-QEL-Workspace` multi-tenancy.

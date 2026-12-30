@@ -5,13 +5,16 @@ import csv
 from datetime import datetime, timezone
 import io
 from pathlib import Path
+import re
+import threading
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import load_config
+from .crypto import pqc_keygen, pqc_sign, pqc_verify
 from .db import LabDB
 from .engine import LabError, QELLabEngine
 from .hub import LiveHub
@@ -24,33 +27,88 @@ from .models import (
     CreateChannelRequest,
     CreateCovenantRequest,
     CreateNodeRequest,
+    EtsiDecKeysRequest,
+    EtsiEncKeysRequest,
+    EtsiKeyContainerResponse,
+    EtsiStatusResponse,
     HubNode,
     InterceptRequest,
     LabSnapshot,
     LinkNoiseInfo,
     MeasureChannelRequest,
     MerkleProofResponse,
+    PqcVerifyRequest,
     QuantumCovenant,
     ResolveCovenantRequest,
     TamperSimulationResponse,
+    TransportMode,
 )
 
 cfg = load_config()
 db = LabDB(cfg.db_path)
-engine = QELLabEngine(db=db, pow_difficulty=cfg.pow_difficulty)
+engine = QELLabEngine(db=db, pow_difficulty=cfg.pow_difficulty, workspace_id="default")
 hub = LiveHub()
+
+_WS_SLUG_RE = re.compile(r"^[a-zA-Z0-9_-]{2,32}$")
+_workspaces_lock = threading.RLock()
+_workspaces: dict[str, QELLabEngine] = {}
+_MAX_SANDBOXES = 24
+
+
+def _normalize_workspace_id(raw: str | None) -> str:
+    if not raw:
+        return "default"
+    cleaned = raw.strip()
+    if cleaned == "default":
+        return "default"
+    if not _WS_SLUG_RE.match(cleaned):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid workspace ID (use 2-32 alphanumeric, hyphen, or underscore characters).",
+        )
+    return cleaned
+
+
+def _get_engine(ws_id: str) -> QELLabEngine:
+    if ws_id == "default":
+        return engine
+    with _workspaces_lock:
+        existing = _workspaces.get(ws_id)
+        if existing is not None:
+            return existing
+        if len(_workspaces) >= _MAX_SANDBOXES:
+            oldest_key = next(iter(_workspaces))
+            old_eng = _workspaces.pop(oldest_key)
+            old_eng.db.close()
+        ws_db_path = db.db_path.parent / "workspaces" / f"qel_{ws_id}.db"
+        ws_db = LabDB(ws_db_path)
+        ws_eng = QELLabEngine(db=ws_db, pow_difficulty=cfg.pow_difficulty, workspace_id=ws_id)
+        _workspaces[ws_id] = ws_eng
+        return ws_eng
+
+
+def _req_engine(request: Request) -> QELLabEngine:
+    raw = request.headers.get("x-qel-workspace") or request.query_params.get("workspace")
+    return _get_engine(_normalize_workspace_id(raw))
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     yield
     db.close()
+    with _workspaces_lock:
+        for ws_eng in _workspaces.values():
+            ws_eng.db.close()
+        _workspaces.clear()
 
 
 app = FastAPI(
-    title="QEL Lab — Quantum Entanglement Ledger API",
-    description="Bell-state & BB84-inspired simulation backed by a verifiable Merkle + PoW ledger.",
-    version="3.0.0",
+    title="QEL — Quantum Network Digital Twin & ETSI QKD / PQC Control Plane",
+    description=(
+        "3D Quantum Network Digital Twin, ETSI GS QKD 014 key delivery interface, "
+        "Winternitz WOTS+-SHA256 post-quantum authorization, and Merkle settlement ledger."
+    ),
+    version="3.2.0",
     lifespan=lifespan,
 )
 
@@ -63,32 +121,40 @@ app.add_middleware(
 )
 
 
-async def _emit(event_type: str, extra: dict | None = None) -> LabSnapshot:
-    snap = engine.snapshot()
+async def _emit(eng: QELLabEngine, event_type: str, extra: dict | None = None) -> LabSnapshot:
+    snap = eng.snapshot()
     msg: dict = {"type": event_type, "snapshot": snap.model_dump()}
     if extra:
         msg.update(extra)
-    await hub.broadcast(msg)
+    await hub.broadcast(msg, workspace_id=eng.workspace_id)
     return snap
 
 
 @app.get("/api/health")
-def health() -> dict[str, str | int]:
-    return {"status": "ok", "version": "3.0.0", "pow_difficulty": cfg.pow_difficulty}
+def health() -> dict[str, str | int | list[str]]:
+    return {
+        "status": "ok",
+        "version": "3.2.0",
+        "pow_difficulty": cfg.pow_difficulty,
+        "standards": ["ETSI-GS-QKD-014", "WOTS+-SHA256-PQC", "CHSH-Horodecki", "BB84-Shor-Preskill"],
+    }
 
 
 @app.get("/api/snapshot", response_model=LabSnapshot)
-def get_snapshot() -> LabSnapshot:
-    return engine.snapshot()
+def get_snapshot(request: Request) -> LabSnapshot:
+    return _req_engine(request).snapshot()
 
 
 @app.get("/api/export")
-def export_report() -> JSONResponse:
-    snap = engine.snapshot()
+def export_report(request: Request) -> JSONResponse:
+    eng = _req_engine(request)
+    snap = eng.snapshot()
     payload = {
         "schema": "qel-lab-report/v1",
+        "version": "3.2.0",
+        "workspace_id": eng.workspace_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "audit": engine.audit_chain().model_dump(),
+        "audit": eng.audit_chain().model_dump(),
         "snapshot": snap.model_dump(),
     }
     return JSONResponse(
@@ -98,8 +164,8 @@ def export_report() -> JSONResponse:
 
 
 @app.get("/api/export/chsh.csv")
-def export_chsh_csv() -> Response:
-    snap = engine.snapshot()
+def export_chsh_csv(request: Request) -> Response:
+    snap = _req_engine(request).snapshot()
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -107,6 +173,7 @@ def export_chsh_csv() -> Response:
             "run_id",
             "sender_id",
             "recipient_id",
+            "transport_mode",
             "distance_km",
             "use_repeaters",
             "repeater_path",
@@ -127,6 +194,7 @@ def export_chsh_csv() -> Response:
                 r.run_id,
                 r.sender_id,
                 r.recipient_id,
+                r.transport_mode,
                 r.distance_km,
                 r.use_repeaters,
                 "->".join(r.repeater_path),
@@ -149,8 +217,8 @@ def export_chsh_csv() -> Response:
 
 
 @app.get("/api/export/bb84.csv")
-def export_bb84_csv() -> Response:
-    snap = engine.snapshot()
+def export_bb84_csv(request: Request) -> Response:
+    snap = _req_engine(request).snapshot()
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -158,6 +226,9 @@ def export_bb84_csv() -> Response:
             "session_id",
             "sender_id",
             "recipient_id",
+            "transport_mode",
+            "distance_km",
+            "link_loss_db",
             "num_qubits",
             "eve_present",
             "eve_intercept_rate",
@@ -166,6 +237,7 @@ def export_bb84_csv() -> Response:
             "qber",
             "final_secret_bits",
             "status",
+            "consumed",
             "key_fingerprint",
         ]
     )
@@ -175,6 +247,9 @@ def export_bb84_csv() -> Response:
                 s.session_id,
                 s.sender_id,
                 s.recipient_id,
+                s.transport_mode,
+                s.distance_km,
+                s.link_loss_db,
                 s.num_qubits,
                 s.eve_present,
                 s.eve_intercept_rate,
@@ -183,6 +258,7 @@ def export_bb84_csv() -> Response:
                 s.qber,
                 s.final_secret_bits,
                 s.status,
+                s.consumed,
                 s.key_fingerprint or "",
             ]
         )
@@ -193,10 +269,22 @@ def export_bb84_csv() -> Response:
     )
 
 
+@app.post("/api/pqc/verify")
+def verify_pqc_signature(req: PqcVerifyRequest) -> dict[str, bool | str]:
+    valid = pqc_verify(req.message, req.signature, req.public_key)
+    return {"valid": valid, "algorithm": "WOTS+-SHA256"}
+
+
+@app.post("/api/pqc/keygen")
+def generate_demo_pqc_key() -> dict[str, str]:
+    return pqc_keygen()
+
+
 @app.post("/api/channels", status_code=201)
-async def create_channel(req: CreateChannelRequest) -> dict:
+async def create_channel(req: CreateChannelRequest, request: Request) -> dict:
+    eng = _req_engine(request)
     try:
-        ch, blk = engine.create_channel(
+        ch, blk = eng.create_channel(
             sender_id=req.sender_id,
             recipient_id=req.recipient_id,
             amount=req.amount,
@@ -204,26 +292,32 @@ async def create_channel(req: CreateChannelRequest) -> dict:
             asset_id=req.asset_id,
             qkd_session_id=req.qkd_session_id,
             use_repeaters=req.use_repeaters,
+            transport_mode=req.transport_mode,
             auto_mine=req.auto_mine,
+            pqc_public_key=req.pqc_public_key,
+            pqc_message=req.pqc_message,
+            pqc_signature=req.pqc_signature,
         )
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("channel_created", {"channel_id": ch.channel_id})
+    await _emit(eng, "channel_created", {"channel_id": ch.channel_id})
     return {
         "channel": ch.model_dump(),
         "mined_block": blk.model_dump() if blk else None,
-        "message": f"Channel {ch.channel_id[:8]} entangled"
+        "message": f"Channel {ch.channel_id[:8]} entangled ({ch.transport_mode.replace('_', ' ')})"
+        + (" [PQC-VERIFIED]" if ch.pqc_sig_verified else "")
         + (f" & mined in Block #{blk.index}." if blk else " (pending mine)."),
     }
 
 
 @app.post("/api/channels/measure")
-async def measure_channel(req: MeasureChannelRequest) -> dict:
+async def measure_channel(req: MeasureChannelRequest, request: Request) -> dict:
+    eng = _req_engine(request)
     try:
-        ch = engine.measure_channel(req.channel_id, req.mode)
+        ch = eng.measure_channel(req.channel_id, req.mode)
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("channel_measured", {"channel_id": ch.channel_id, "state": ch.state})
+    await _emit(eng, "channel_measured", {"channel_id": ch.channel_id, "state": ch.state})
     return {
         "channel": ch.model_dump(),
         "message": f"Channel {ch.channel_id[:8]} collapsed to |{ch.measurement_outcome}⟩ ({ch.state.upper()}).",
@@ -231,9 +325,10 @@ async def measure_channel(req: MeasureChannelRequest) -> dict:
 
 
 @app.post("/api/channels/intercept")
-async def intercept(req: InterceptRequest) -> dict:
+async def intercept(req: InterceptRequest, request: Request) -> dict:
+    eng = _req_engine(request)
     try:
-        msg, ch = engine.intercept(
+        msg, ch = eng.intercept(
             channel_id=req.channel_id,
             asset_id=req.asset_id,
             sender_id=req.sender_id,
@@ -242,45 +337,109 @@ async def intercept(req: InterceptRequest) -> dict:
         )
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("intercept", {"channel_id": req.channel_id, "asset_id": req.asset_id})
+    await _emit(eng, "intercept", {"channel_id": req.channel_id, "asset_id": req.asset_id})
     return {"message": msg, "channel": ch.model_dump() if ch else None}
 
 
 @app.post("/api/blocks/mine")
-async def mine_block() -> dict:
+async def mine_block(request: Request) -> dict:
+    eng = _req_engine(request)
     try:
-        blk = engine.mine_block()
+        blk = eng.mine_block()
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("block_mined", {"block_index": blk.index})
+    await _emit(eng, "block_mined", {"block_index": blk.index})
     return {"block": blk.model_dump(), "message": f"Block #{blk.index} mined (nonce {blk.nonce})."}
 
 
 @app.post("/api/bb84", response_model=Bb84Session, status_code=201)
-async def run_bb84(req: Bb84Request) -> Bb84Session:
+async def run_bb84(req: Bb84Request, request: Request) -> Bb84Session:
+    eng = _req_engine(request)
     try:
-        session = engine.run_bb84(
+        session = eng.run_bb84(
             sender_id=req.sender_id,
             recipient_id=req.recipient_id,
             num_qubits=req.num_qubits,
             eve_present=req.eve_present,
             eve_intercept_rate=req.eve_intercept_rate,
+            transport_mode=req.transport_mode,
+            realistic_optics=req.realistic_optics,
         )
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("bb84_completed", {"session_id": session.session_id, "status": session.status})
+    await _emit(eng, "bb84_completed", {"session_id": session.session_id, "status": session.status})
     return session
 
 
+# ---------------------------------------------------------------------------
+# ETSI GS QKD 014 Standard REST Key Delivery Interface
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/v1/keys/{slave_sae_id}/status", response_model=EtsiStatusResponse)
+def etsi_qkd_status(
+    slave_sae_id: str,
+    request: Request,
+    master_sae_id: str = Query(default="sae-delhi"),
+) -> EtsiStatusResponse:
+    eng = _req_engine(request)
+    try:
+        return eng.etsi_status(master_sae_id=master_sae_id, slave_sae_id=slave_sae_id)
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@app.post("/api/v1/keys/{slave_sae_id}/enc_keys", response_model=EtsiKeyContainerResponse)
+async def etsi_qkd_enc_keys(
+    slave_sae_id: str,
+    request: Request,
+    req: EtsiEncKeysRequest | None = None,
+    master_sae_id: str = Query(default="sae-delhi"),
+) -> EtsiKeyContainerResponse:
+    eng = _req_engine(request)
+    num = req.number if req else 1
+    mode: TransportMode = req.transport_mode if req else "leo_satellite"
+    try:
+        res = eng.etsi_enc_keys(
+            master_sae_id=master_sae_id,
+            slave_sae_id=slave_sae_id,
+            number=num,
+            transport_mode=mode,
+        )
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    await _emit(eng, "etsi_keys_issued", {"count": len(res.keys)})
+    return res
+
+
+@app.post("/api/v1/keys/{master_sae_id}/dec_keys", response_model=EtsiKeyContainerResponse)
+def etsi_qkd_dec_keys(
+    master_sae_id: str,
+    req: EtsiDecKeysRequest,
+    request: Request,
+    slave_sae_id: str = Query(default="sae-zurich"),
+) -> EtsiKeyContainerResponse:
+    eng = _req_engine(request)
+    try:
+        return eng.etsi_dec_keys(
+            slave_sae_id=slave_sae_id,
+            master_sae_id=master_sae_id,
+            key_ids=[item.key_ID for item in req.key_IDs],
+        )
+    except LabError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
 @app.get("/api/network/links", response_model=list[LinkNoiseInfo])
-def network_links() -> list[LinkNoiseInfo]:
-    return engine.get_links()
+def network_links(request: Request) -> list[LinkNoiseInfo]:
+    return _req_engine(request).get_links()
 
 
 @app.post("/api/nodes", response_model=HubNode, status_code=201)
-async def add_node(req: CreateNodeRequest) -> HubNode:
+async def add_node(req: CreateNodeRequest, request: Request) -> HubNode:
+    eng = _req_engine(request)
     try:
-        node = engine.add_node(
+        node = eng.add_node(
             city=req.city,
             operator=req.operator,
             lat=req.lat,
@@ -290,24 +449,26 @@ async def add_node(req: CreateNodeRequest) -> HubNode:
         )
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("node_added", {"node_id": node.id})
+    await _emit(eng, "node_added", {"node_id": node.id})
     return node
 
 
 @app.delete("/api/nodes/{node_id}")
-async def remove_node(node_id: str) -> dict[str, str]:
+async def remove_node(node_id: str, request: Request) -> dict[str, str]:
+    eng = _req_engine(request)
     try:
-        city = engine.remove_node(node_id)
+        city = eng.remove_node(node_id)
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("node_removed", {"node_id": node_id})
+    await _emit(eng, "node_removed", {"node_id": node_id})
     return {"message": f"Hub {city} removed."}
 
 
 @app.post("/api/covenants", response_model=QuantumCovenant, status_code=201)
-async def create_covenant(req: CreateCovenantRequest) -> QuantumCovenant:
+async def create_covenant(req: CreateCovenantRequest, request: Request) -> QuantumCovenant:
+    eng = _req_engine(request)
     try:
-        cov = engine.create_covenant(
+        cov = eng.create_covenant(
             title=req.title,
             beneficiary_label=req.beneficiary_label,
             beneficiary_node_id=req.beneficiary_node_id,
@@ -318,80 +479,91 @@ async def create_covenant(req: CreateCovenantRequest) -> QuantumCovenant:
         )
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("covenant_created", {"covenant_id": cov.covenant_id})
+    await _emit(eng, "covenant_created", {"covenant_id": cov.covenant_id})
     return cov
 
 
 @app.post("/api/covenants/resolve", response_model=QuantumCovenant)
-async def resolve_covenant(req: ResolveCovenantRequest) -> QuantumCovenant:
+async def resolve_covenant(req: ResolveCovenantRequest, request: Request) -> QuantumCovenant:
+    eng = _req_engine(request)
     try:
-        cov = engine.resolve_covenant(
+        cov = eng.resolve_covenant(
             covenant_id=req.covenant_id,
             observed_rainfall_mm=req.observed_rainfall_mm,
         )
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("covenant_resolved", {"covenant_id": cov.covenant_id, "state": cov.state})
+    await _emit(eng, "covenant_resolved", {"covenant_id": cov.covenant_id, "state": cov.state})
     return cov
 
 
 @app.post("/api/chsh", response_model=ChshResult, status_code=201)
-async def run_chsh(req: ChshRequest) -> ChshResult:
+async def run_chsh(req: ChshRequest, request: Request) -> ChshResult:
+    eng = _req_engine(request)
     try:
-        res = engine.run_chsh(
+        res = eng.run_chsh(
             sender_id=req.sender_id,
             recipient_id=req.recipient_id,
             theta_deg=req.theta_deg,
             shots_per_setting=req.shots_per_setting,
             use_repeaters=req.use_repeaters,
+            transport_mode=req.transport_mode,
             manual_noise_p=req.manual_noise_p,
         )
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("chsh_completed", {"run_id": res.run_id, "bell_violated": res.bell_violated})
+    await _emit(eng, "chsh_completed", {"run_id": res.run_id, "bell_violated": res.bell_violated})
     return res
 
 
 @app.get("/api/chain/audit", response_model=ChainAuditResponse)
-def audit_chain() -> ChainAuditResponse:
-    return engine.audit_chain()
+def audit_chain(request: Request) -> ChainAuditResponse:
+    return _req_engine(request).audit_chain()
 
 
 @app.get("/api/chain/proof/{tx_id}", response_model=MerkleProofResponse)
-def merkle_proof(tx_id: str) -> MerkleProofResponse:
+def merkle_proof(tx_id: str, request: Request) -> MerkleProofResponse:
     try:
-        return engine.get_merkle_proof(tx_id)
+        return _req_engine(request).get_merkle_proof(tx_id)
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
 @app.post("/api/chain/tamper-test", response_model=TamperSimulationResponse)
-async def tamper_test(block_index: int | None = Query(default=None)) -> TamperSimulationResponse:
+async def tamper_test(request: Request, block_index: int | None = Query(default=None)) -> TamperSimulationResponse:
+    eng = _req_engine(request)
     try:
-        res = engine.simulate_tamper(block_index=block_index)
+        res = eng.simulate_tamper(block_index=block_index)
     except LabError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    await _emit("tamper_test", {"block_index": res.block_index})
+    await _emit(eng, "tamper_test", {"block_index": res.block_index})
     return res
 
 
 @app.post("/api/reset", response_model=LabSnapshot)
-async def reset() -> LabSnapshot:
-    engine.reset()
-    return await _emit("reset")
+async def reset(request: Request) -> LabSnapshot:
+    eng = _req_engine(request)
+    eng.reset()
+    return await _emit(eng, "reset")
 
 
 @app.websocket("/ws")
 async def websocket_stream(ws: WebSocket) -> None:
-    await hub.connect(ws)
+    raw_ws = ws.query_params.get("workspace")
     try:
-        await ws.send_json({"type": "snapshot", "snapshot": engine.snapshot().model_dump()})
+        ws_id = _normalize_workspace_id(raw_ws)
+    except HTTPException:
+        ws_id = "default"
+    eng = _get_engine(ws_id)
+    await hub.connect(ws, workspace_id=ws_id)
+    try:
+        await ws.send_json({"type": "snapshot", "snapshot": eng.snapshot().model_dump()})
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
-        hub.disconnect(ws)
+        hub.disconnect(ws, workspace_id=ws_id)
     except Exception:
-        hub.disconnect(ws)
+        hub.disconnect(ws, workspace_id=ws_id)
 
 
 # Optional single-origin static serving when web/dist has been built

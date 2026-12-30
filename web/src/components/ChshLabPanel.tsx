@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
-import { FlaskConical, ShieldAlert, ShieldCheck, Waves } from 'lucide-react';
-import { ChshResult, HubNode, LinkNoiseInfo } from '../types';
+import { FlaskConical, Satellite, ShieldAlert, ShieldCheck, Waves } from 'lucide-react';
+import { ChshResult, HubNode, LinkNoiseInfo, TransportMode } from '../types';
 import { BlochSphereSvg } from './BlochSphereSvg';
 import { QuantumCircuitSvg } from './QuantumCircuitSvg';
 
@@ -15,6 +15,7 @@ interface ChshLabPanelProps {
     theta_deg: number;
     shots_per_setting: number;
     use_repeaters: boolean;
+    transport_mode: TransportMode;
     manual_noise_p?: number | null;
   }) => Promise<void>;
 }
@@ -30,7 +31,7 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
   const [recipientId, setRecipientId] = useState('san-francisco');
   const [thetaDeg, setThetaDeg] = useState(90);
   const [shots, setShots] = useState(400);
-  const [useRepeaters, setUseRepeaters] = useState(false);
+  const [transportMode, setTransportMode] = useState<TransportMode>('leo_satellite');
   const [overrideNoise, setOverrideNoise] = useState(false);
   const [manualP, setManualP] = useState(0.1);
 
@@ -39,9 +40,11 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
   const activeNoiseP = overrideNoise
     ? manualP
     : link
-      ? useRepeaters
-        ? link.noise_repeater_p
-        : link.noise_direct_p
+      ? transportMode === 'leo_satellite'
+        ? link.noise_satellite_p
+        : transportMode === 'repeater_mesh'
+          ? link.noise_repeater_p
+          : link.noise_direct_p
       : 0;
   const visibility = 1 - activeNoiseP;
   const sinT = Math.sin((thetaDeg * Math.PI) / 180);
@@ -56,7 +59,8 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
       recipient_id: recipientId,
       theta_deg: thetaDeg,
       shots_per_setting: shots,
-      use_repeaters: useRepeaters,
+      use_repeaters: transportMode === 'repeater_mesh',
+      transport_mode: transportMode,
       manual_noise_p: overrideNoise ? manualP : null,
     });
   };
@@ -66,7 +70,7 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
       <form onSubmit={submit} className="rounded-xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-1.5">
-            <FlaskConical size={14} /> CHSH Bell-Inequality Lab
+            <FlaskConical size={14} /> E91 / CHSH Entanglement Certifier
           </h2>
           {link && (
             <span className="text-[10px] font-mono text-slate-400 tabular-nums">
@@ -115,17 +119,51 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
           </label>
         </div>
 
-        {/* Live quantum circuit + reduced Bloch sphere */}
+        {/* 3-Way Transport Medium Selector */}
+        <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+          {(
+            [
+              ['direct_fiber', 'Direct Fiber'],
+              ['repeater_mesh', 'BSM Repeaters'],
+              ['leo_satellite', 'LEO Satellite'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              disabled={overrideNoise}
+              onClick={() => setTransportMode(id)}
+              className={`py-1.5 px-2 rounded-lg border transition-colors flex items-center justify-center gap-1 disabled:opacity-40 ${
+                transportMode === id && !overrideNoise
+                  ? id === 'leo_satellite'
+                    ? 'bg-purple-500/20 border-purple-400/50 text-purple-200 font-semibold'
+                    : 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200 font-semibold'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {id === 'leo_satellite' && <Satellite size={11} />}
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="rounded-lg bg-slate-950/90 border border-slate-800 px-2 py-2 flex items-center gap-2">
           <div className="flex-1 min-w-0">
             <QuantumCircuitSvg thetaDeg={thetaDeg} noiseP={activeNoiseP} showChshBasis />
           </div>
           <BlochSphereSvg thetaDeg={thetaDeg} noiseP={activeNoiseP} />
         </div>
-        {link && useRepeaters && !overrideNoise && link.repeater_swaps > 0 && (
+
+        {link && !overrideNoise && transportMode === 'repeater_mesh' && link.repeater_swaps > 0 && (
           <div className="text-[10px] font-mono text-emerald-300 bg-emerald-950/25 border border-emerald-500/30 rounded px-2.5 py-1">
             Swap route ({link.repeater_swaps} BSM):{' '}
             {link.repeater_path.map((id) => byId.get(id)?.city ?? id).join(' → ')}
+          </div>
+        )}
+        {link && !overrideNoise && transportMode === 'leo_satellite' && (
+          <div className="text-[10px] font-mono text-purple-200 bg-purple-950/25 border border-purple-500/30 rounded px-2.5 py-1">
+            LEO 550 km dual-downlink FSO ({link.satellite_loss_db} dB
+            {link.satellite_oisl_hops > 0 ? `, ${link.satellite_oisl_hops} vacuum OISL hop` : ', single pass'})
           </div>
         )}
 
@@ -157,34 +195,15 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
           </label>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <label
-            className={`flex items-center gap-2 text-[10.5px] font-mono px-2.5 py-1.5 rounded-lg border cursor-pointer ${
-              useRepeaters && !overrideNoise
-                ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
-                : 'bg-slate-950 border-slate-700 text-slate-300'
-            }`}
-          >
-            <input
-              type="checkbox"
-              disabled={overrideNoise}
-              checked={useRepeaters}
-              onChange={(e) => setUseRepeaters(e.target.checked)}
-              className="accent-emerald-400"
-            />
-            Quantum Repeaters
-          </label>
-
-          <label className="flex items-center gap-2 text-[10.5px] font-mono px-2.5 py-1.5 rounded-lg border bg-slate-950 border-slate-700 text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={overrideNoise}
-              onChange={(e) => setOverrideNoise(e.target.checked)}
-              className="accent-amber-400"
-            />
-            Manual noise p
-          </label>
-        </div>
+        <label className="flex items-center gap-2 text-[10.5px] font-mono px-2.5 py-1.5 rounded-lg border bg-slate-950 border-slate-700 text-slate-300 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={overrideNoise}
+            onChange={(e) => setOverrideNoise(e.target.checked)}
+            className="accent-amber-400"
+          />
+          Override with manual Werner noise p
+        </label>
 
         {overrideNoise && (
           <label className="text-[10px] font-mono text-amber-300 flex flex-col gap-1">
@@ -240,7 +259,8 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
               )}
             </div>
             <span className="text-[10px] font-mono text-slate-400">
-              {byId.get(latest.sender_id)?.city} ↔ {byId.get(latest.recipient_id)?.city}
+              {byId.get(latest.sender_id)?.city} ↔ {byId.get(latest.recipient_id)?.city} ·{' '}
+              {latest.transport_mode.replace('_', ' ')}
             </span>
           </div>
 
@@ -266,20 +286,17 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
             </div>
           </div>
 
-          {/* CHSH Meter 0 .. 2.828 */}
           <div className="space-y-1">
             <div className="relative h-3 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
               <div
                 className={`h-full transition-all ${latest.bell_violated ? 'bg-gradient-to-r from-sky-500 to-emerald-400' : 'bg-amber-500/80'}`}
                 style={{ width: `${Math.min(100, (latest.s_exp / latest.tsirelson_bound) * 100)}%` }}
               />
-              {/* Classical bound S = 2.0 */}
               <div
                 className="absolute top-0 bottom-0 w-0.5 bg-rose-400"
                 style={{ left: `${(2.0 / latest.tsirelson_bound) * 100}%` }}
                 title="Classical LHV bound S = 2.0"
               />
-              {/* Theory marker */}
               <div
                 className="absolute top-0 bottom-0 w-0.5 bg-white/80"
                 style={{ left: `${Math.min(100, (latest.s_theory / latest.tsirelson_bound) * 100)}%` }}
@@ -293,7 +310,6 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
             </div>
           </div>
 
-          {/* 4-setting correlation table */}
           <div className="rounded-lg border border-slate-800 overflow-hidden">
             <table className="w-full text-[10px] font-mono tabular-nums">
               <thead className="bg-slate-950/90 text-slate-400">
@@ -337,8 +353,13 @@ export function ChshLabPanel({ nodes, links, runs, busy, onRun }: ChshLabPanelPr
               className="rounded-lg bg-slate-900/50 border border-slate-800 px-2.5 py-1.5 text-[10px] font-mono flex items-center justify-between gap-2 tabular-nums"
             >
               <span className="text-slate-300 truncate">
-                {byId.get(r.sender_id)?.city} ↔ {byId.get(r.recipient_id)?.city} · p={r.depolarizing_p.toFixed(2)}
-                {r.use_repeaters ? ' (rep)' : ''}
+                {byId.get(r.sender_id)?.city} ↔ {byId.get(r.recipient_id)?.city} · p={r.depolarizing_p.toFixed(2)} (
+                {r.transport_mode === 'leo_satellite'
+                  ? 'LEO'
+                  : r.transport_mode === 'repeater_mesh'
+                    ? 'BSM'
+                    : 'fiber'}
+                )
               </span>
               <span className={r.bell_violated ? 'text-emerald-300 font-semibold' : 'text-amber-300'}>
                 S={r.s_exp.toFixed(3)}

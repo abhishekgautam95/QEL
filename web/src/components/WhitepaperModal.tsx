@@ -1,4 +1,4 @@
-import { BookOpen, ExternalLink, X } from 'lucide-react';
+import { BookOpen, ExternalLink, ShieldCheck, X } from 'lucide-react';
 
 interface WhitepaperModalProps {
   open: boolean;
@@ -6,18 +6,32 @@ interface WhitepaperModalProps {
 }
 
 const COMPARE = [
-  ['Consensus', 'PoW', 'PoS', 'PoH', 'Proof-of-Existence'],
-  ['Throughput', '~7 TPS', '~15–30 TPS', '~65,000 TPS', 'Parallel (Target)'],
-  ['Security', 'Cryptographic', 'Cryptographic', 'Cryptographic', 'Quantum Physics'],
-  ['Latency', '10–60 min', '13–15 s', '2.5 s', 'Instantaneous*'],
-  ['Core Concept', 'Scarcity', 'Computation', 'Scalability', 'Existential'],
+  ['Primary Role', 'Academic CLI Sim', 'Hardware Photonics Box', 'Classical L1 Ledger', 'Digital Twin + KMS + PQC Ledger'],
+  ['Transport Physics', 'Custom scripts', 'Metro Fiber only', 'N/A (Classical)', 'Fiber + BSM Mesh + LEO Satellite'],
+  ['Key Delivery API', 'None', 'ETSI GS QKD 014', 'ECDSA / Ed25519', 'ETSI GS QKD 014 + WOTS+-SHA256 PQC'],
+  ['Security Basis', 'Simulation only', 'BB84 / COW QKD', 'Classical assumptions', 'Horodecki CHSH + Shor-Preskill + PQC'],
+  ['Audit & Escrow', 'None', 'None', 'Smart contracts', 'Immutable Merkle + Atomic Escrow'],
 ];
 
 const CHIMERA = [
-  ['Phase 0', 'Foundation & Pre-Seed', '3 mo', 'Whitepaper v2.1, Pitch Deck, Advisory Board, Legal Entity'],
-  ['Phase 1', 'The Tangible Miracle', '9 mo', 'Oracle Engine (this app), Keystone QRC UI, Core Team, Community'],
-  ['Phase 2', 'Assembling the Weavers', '24 mo', 'Research Lab Partnership, QRC v0.1 PoC, Closed Weaver Testnet'],
-  ['Phase 3', 'The Genesis Weave', 'Ongoing', 'Public Testnet, Mainnet Launch, Grant Program, Enterprise Pilots'],
+  [
+    'Phase 1 (Live)',
+    'QEL Twin & Control Plane',
+    'Months 0–12',
+    '3D Fiber/Repeater/LEO Digital Twin, ETSI GS QKD 014 KMS API, WebAuthn + WOTS+-SHA256 PQC, Multi-Tenant Sandboxes.',
+  ],
+  [
+    'Phase 2',
+    'Enterprise Hybrid KMS Middleware',
+    'Months 12–24',
+    'Hardware QKD connectors (ID Quantique / Toshiba / C-DOT), NIST FIPS 203/204/205 HSM integration, bank & telecom pilots.',
+  ],
+  [
+    'Phase 3',
+    'Quantum-Certified Settlement Rail',
+    'Years 2–5',
+    'E91 Device-Independent CHSH-certified interbank & parametric covenant rail over metro QKD + LEO FSO constellations.',
+  ],
 ];
 
 export function WhitepaperModal({ open, onClose }: WhitepaperModalProps) {
@@ -30,9 +44,9 @@ export function WhitepaperModal({ open, onClose }: WhitepaperModalProps) {
           <div className="flex items-center gap-2.5">
             <BookOpen size={17} className="text-cyan-300" />
             <div>
-              <h2 className="text-sm font-semibold text-white">QEL Whitepaper — Executive Digest</h2>
+              <h2 className="text-sm font-semibold text-white">QEL Whitepaper v2.0 — Executive Digest</h2>
               <p className="text-[10px] font-mono text-slate-400">
-                By Abhishek · Post-Data Economy & Project Chimera
+                By Abhishek · Quantum Network Digital Twin, ETSI QKD 014 & Post-Quantum Settlement
               </p>
             </div>
           </div>
@@ -49,13 +63,22 @@ export function WhitepaperModal({ open, onClose }: WhitepaperModalProps) {
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs text-slate-300 leading-relaxed lab-scroll">
           <section className="space-y-1.5">
             <h3 className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-semibold">
-              1. Three Pillars
+              1. Three Architectural Pillars (No-Communication Compliant)
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {[
-                ['Chhaya (CHY)', 'Entangled Anima (user) & Corpus (network) pair currency.'],
-                ['QRC Wallet', 'Bio-integrated resonance chamber; biometrics stay strictly local.'],
-                ['Quantum Covenants', 'Living contracts (e.g. Anjali’s crop insurance) collapsed by oracle data.'],
+                [
+                  '3D Quantum Digital Twin',
+                  'Simulate 1550 nm fiber, Dijkstra BSM repeaters & 550 km LEO satellite FSO links with Horodecki CHSH certification.',
+                ],
+                [
+                  'ETSI QKD 014 + WOTS+ PQC',
+                  'Standard REST key delivery (/api/v1/keys/*) paired with WebAuthn enclave & 67-chain post-quantum signatures.',
+                ],
+                [
+                  'Verifiable Settlement & Covenants',
+                  'Atomic CHY escrow, one-time QKD HMAC binding, Merkle inclusion proofs, and oracle-triggered parametric covenants.',
+                ],
               ].map(([t, d]) => (
                 <div key={t} className="rounded-xl bg-[#050810] border border-slate-800 p-3">
                   <div className="font-semibold text-slate-100 text-[11.5px]">{t}</div>
@@ -67,47 +90,47 @@ export function WhitepaperModal({ open, onClose }: WhitepaperModalProps) {
 
           <section className="space-y-2">
             <h3 className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-semibold">
-              2. Competitive Landscape (Vision)
+              2. Strategic Market Wedge & Competitive Matrix
             </h3>
             <div className="rounded-xl border border-slate-800 overflow-x-auto">
               <table className="w-full text-[10.5px] font-mono">
                 <thead className="bg-[#050810] text-slate-400">
                   <tr>
-                    <th className="text-left px-3 py-2">Feature</th>
-                    <th className="text-left px-3 py-2">BTC</th>
-                    <th className="text-left px-3 py-2">ETH</th>
-                    <th className="text-left px-3 py-2">SOL</th>
-                    <th className="text-left px-3 py-2 text-cyan-300">Chhaya (QEL)</th>
+                    <th className="text-left px-3 py-2">Dimension</th>
+                    <th className="text-left px-3 py-2">NetSquid / QuISP</th>
+                    <th className="text-left px-3 py-2">QKD Vendors</th>
+                    <th className="text-left px-3 py-2">Legacy Chains</th>
+                    <th className="text-left px-3 py-2 text-cyan-300">QEL Platform</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {COMPARE.map(([feat, btc, eth, sol, qel]) => (
+                  {COMPARE.map(([feat, sim, vendor, chain, qel]) => (
                     <tr key={feat} className="bg-slate-950/40">
                       <td className="px-3 py-1.5 text-slate-400">{feat}</td>
-                      <td className="px-3 py-1.5">{btc}</td>
-                      <td className="px-3 py-1.5">{eth}</td>
-                      <td className="px-3 py-1.5">{sol}</td>
+                      <td className="px-3 py-1.5">{sim}</td>
+                      <td className="px-3 py-1.5">{vendor}</td>
+                      <td className="px-3 py-1.5">{chain}</td>
                       <td className="px-3 py-1.5 text-cyan-200 font-semibold">{qel}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <p className="text-[10px] font-mono text-slate-500">
-              *Per the No-Communication Theorem, classical coordination is still required for real-world outcome registration.
+            <p className="text-[10px] font-mono text-emerald-300/90 flex items-center gap-1.5">
+              <ShieldCheck size={12} /> Strictly obeys the Quantum No-Communication Theorem: entanglement certifies non-local correlation & eavesdropper absence while authenticated classical channels coordinate settlement.
             </p>
           </section>
 
           <section className="space-y-2">
             <h3 className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-semibold">
-              3. Project Chimera Roadmap
+              3. Commercialization & Deep-Tech Roadmap
             </h3>
             <div className="space-y-2">
-              {CHIMERA.map(([phase, name, dur, desc]) => (
+              {CHIMERA.map(([phase, name, dur, desc], idx) => (
                 <div
                   key={phase}
                   className={`rounded-xl border p-3 flex items-start justify-between gap-3 ${
-                    phase === 'Phase 1'
+                    idx === 0
                       ? 'bg-cyan-950/20 border-cyan-400/40'
                       : 'bg-[#050810] border-slate-800'
                   }`}
@@ -116,9 +139,9 @@ export function WhitepaperModal({ open, onClose }: WhitepaperModalProps) {
                     <div className="text-[11.5px] font-semibold text-white flex items-center gap-2">
                       <span className="font-mono text-[10px] text-cyan-300">{phase}</span>
                       {name}
-                      {phase === 'Phase 1' && (
+                      {idx === 0 && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[9px] font-mono uppercase">
-                          Active PoC
+                          Implemented
                         </span>
                       )}
                     </div>
@@ -132,7 +155,7 @@ export function WhitepaperModal({ open, onClose }: WhitepaperModalProps) {
         </div>
 
         <div className="px-5 py-3 border-t border-slate-800 bg-[#050810]/70 flex items-center justify-between text-[10.5px] font-mono">
-          <span className="text-slate-400">Full 11-section text stored in repository root.</span>
+          <span className="text-slate-400">Full Whitepaper v2.0 stored in repository root.</span>
           <a
             href="https://github.com/abhishekgautam95/QEL/blob/main/WHITEPAPER.md"
             target="_blank"

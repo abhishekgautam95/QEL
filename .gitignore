@@ -5,6 +5,7 @@ __pycache__/
 server/data/*.db
 server/data/*.db-shm
 server/data/*.db-wal
+server/data/workspaces/
 web/node_modules/
 web/dist/
 .env

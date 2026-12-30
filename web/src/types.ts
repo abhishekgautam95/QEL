@@ -1,6 +1,7 @@
 export type ChannelState = 'superposed' | 'confirmed' | 'voided' | 'intercepted';
 export type MeasurementMode = 'born' | 'force_00' | 'force_11';
 export type EventLevel = 'quantum' | 'info' | 'success' | 'warn' | 'critical';
+export type TransportMode = 'direct_fiber' | 'repeater_mesh' | 'leo_satellite';
 
 export interface HubNode {
   id: string;
@@ -9,6 +10,7 @@ export interface HubNode {
   lat: number;
   lon: number;
   balance: number;
+  locked_balance: number;
   role: string;
 }
 
@@ -54,6 +56,12 @@ export interface QuantumChannel {
   amount: number;
   asset_id: string | null;
   qkd_session_id: string | null;
+  qkd_auth_tag: string | null;
+  pqc_sig_verified: boolean;
+  pqc_public_key: string | null;
+  transport_mode: TransportMode;
+  depolarizing_p: number;
+  route: string[];
   theta_deg: number;
   statevector: StatevectorSnapshot;
   state: ChannelState;
@@ -90,6 +98,10 @@ export interface Bb84Session {
   session_id: string;
   sender_id: string;
   recipient_id: string;
+  transport_mode: TransportMode;
+  distance_km: number;
+  link_loss_db: number;
+  realistic_optics: boolean;
   num_qubits: number;
   eve_present: boolean;
   eve_intercept_rate: number;
@@ -102,6 +114,8 @@ export interface Bb84Session {
   key_fingerprint: string | null;
   sifted_key_preview: string | null;
   final_secret_bits: number;
+  consumed: boolean;
+  consumed_channel_id: string | null;
   created_at: number;
   pulses: Bb84Pulse[];
 }
@@ -131,6 +145,7 @@ export interface ChshResult {
   run_id: string;
   sender_id: string;
   recipient_id: string;
+  transport_mode: TransportMode;
   distance_km: number;
   use_repeaters: boolean;
   repeater_path: string[];
@@ -158,11 +173,15 @@ export interface LinkNoiseInfo {
   distance_km: number;
   noise_direct_p: number;
   noise_repeater_p: number;
+  noise_satellite_p: number;
   max_s_direct: number;
   max_s_repeater: number;
+  max_s_satellite: number;
   repeater_path: string[];
   repeater_swaps: number;
   repeater_distance_km: number;
+  satellite_loss_db: number;
+  satellite_oisl_hops: number;
 }
 
 export interface QuantumCovenant {
@@ -191,8 +210,10 @@ export interface LabMetrics {
   confirmed_channels: number;
   voided_channels: number;
   intercepted_channels: number;
+  pqc_verified_channels: number;
   bb84_runs: number;
   bb84_compromised: number;
+  etsi_available_keys: number;
   chsh_runs: number;
   superposed_covenants: number;
   chain_valid: boolean;
@@ -201,6 +222,7 @@ export interface LabMetrics {
 export interface TokenomicsSnapshot {
   supply_cap_chy: number;
   circulating_chy: number;
+  locked_escrow_chy: number;
   woven_rewards_chy: number;
   current_reward_chy: number;
   base_reward_chy: number;
@@ -208,6 +230,7 @@ export interface TokenomicsSnapshot {
 }
 
 export interface LabSnapshot {
+  workspace_id: string;
   nodes: HubNode[];
   assets: QuantumAsset[];
   channels: QuantumChannel[];
@@ -245,6 +268,35 @@ export interface TamperSimulationResponse {
   recomputed_block_hash: string;
   detected: boolean;
   summary: string;
+}
+
+export interface EtsiKeyItem {
+  key_ID: string;
+  key: string;
+}
+
+export interface EtsiKeyContainerResponse {
+  keys: EtsiKeyItem[];
+}
+
+export interface EtsiStatusResponse {
+  source_KME_ID: string;
+  target_KME_ID: string;
+  master_SAE_ID: string;
+  slave_SAE_ID: string;
+  key_size: number;
+  stored_key_count: number;
+  max_key_count: number;
+  max_key_per_request: number;
+}
+
+export interface PqcWalletKeypair {
+  algorithm: 'WOTS+-SHA256';
+  secretSeed: string;
+  pubSeed: string;
+  publicKey: string;
+  enclaveMode: 'webauthn-hardware' | 'webcrypto-local';
+  credentialId?: string;
 }
 
 export interface WsPayload {

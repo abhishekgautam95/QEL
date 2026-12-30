@@ -8,11 +8,13 @@ from typing import Any
 
 from .crypto import compute_block_hash, compute_merkle_root
 
+# (id, city, operator, lat, lon, balance, locked_balance, role)
+# Note: Delhi locks 25.0 CHY (premium) and Zurich locks 120.0 CHY (payout) for SEED_COVENANT.
 SEED_NODES = [
-    ("delhi", "Delhi", "Abhishek", 28.6139, 77.2090, 1000.0, "Genesis Weaver"),
-    ("zurich", "Zurich", "Elena", 47.3769, 8.5417, 1000.0, "Bell Weaver"),
-    ("san-francisco", "San Francisco", "Pia", 37.7749, -122.4194, 1000.0, "Edge Weaver"),
-    ("tokyo", "Tokyo", "Ankit", 35.6762, 139.6503, 1000.0, "QKD Weaver"),
+    ("delhi", "Delhi", "Abhishek", 28.6139, 77.2090, 1000.0, 25.0, "Genesis Weaver"),
+    ("zurich", "Zurich", "Elena", 47.3769, 8.5417, 1000.0, 120.0, "Bell Weaver"),
+    ("san-francisco", "San Francisco", "Pia", 37.7749, -122.4194, 1000.0, 0.0, "Edge Weaver"),
+    ("tokyo", "Tokyo", "Ankit", 35.6762, 139.6503, 1000.0, 0.0, "QKD Weaver"),
 ]
 
 SEED_ASSETS = [
@@ -38,7 +40,7 @@ SEED_COVENANT = (
 
 
 class LabDB:
-    """Thread-safe SQLite store for QEL Lab."""
+    """Thread-safe SQLite store for QEL Lab with automatic column migration."""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -50,6 +52,7 @@ class LabDB:
             self._conn.execute("PRAGMA foreign_keys = ON;")
             self._conn.execute("PRAGMA journal_mode = WAL;")
             self._create_schema()
+            self._ensure_columns()
             if not self._seeded():
                 self.reset()
 
@@ -78,6 +81,7 @@ class LabDB:
                 lat REAL NOT NULL,
                 lon REAL NOT NULL,
                 balance REAL NOT NULL,
+                locked_balance REAL NOT NULL DEFAULT 0.0,
                 role TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS assets (
@@ -104,6 +108,12 @@ class LabDB:
                 amount REAL NOT NULL,
                 asset_id TEXT,
                 qkd_session_id TEXT,
+                qkd_auth_tag TEXT,
+                pqc_sig_verified INTEGER NOT NULL DEFAULT 0,
+                pqc_public_key TEXT,
+                transport_mode TEXT NOT NULL DEFAULT 'direct_fiber',
+                depolarizing_p REAL NOT NULL DEFAULT 0.0,
+                route_json TEXT NOT NULL DEFAULT '[]',
                 theta_deg REAL NOT NULL,
                 statevector_json TEXT NOT NULL,
                 state TEXT NOT NULL,
@@ -132,6 +142,10 @@ class LabDB:
                 session_id TEXT PRIMARY KEY,
                 sender_id TEXT NOT NULL,
                 recipient_id TEXT NOT NULL,
+                transport_mode TEXT NOT NULL DEFAULT 'direct_fiber',
+                distance_km REAL NOT NULL DEFAULT 0.0,
+                link_loss_db REAL NOT NULL DEFAULT 0.0,
+                realistic_optics INTEGER NOT NULL DEFAULT 0,
                 num_qubits INTEGER NOT NULL,
                 eve_present INTEGER NOT NULL,
                 eve_intercept_rate REAL NOT NULL,
@@ -142,8 +156,11 @@ class LabDB:
                 threshold REAL NOT NULL,
                 status TEXT NOT NULL,
                 key_fingerprint TEXT,
+                key_material_hex TEXT,
                 sifted_key_preview TEXT,
                 final_secret_bits INTEGER NOT NULL DEFAULT 0,
+                consumed INTEGER NOT NULL DEFAULT 0,
+                consumed_channel_id TEXT,
                 pulses_json TEXT NOT NULL,
                 created_at REAL NOT NULL
             );
@@ -190,6 +207,39 @@ class LabDB:
         )
         self._conn.commit()
 
+    def _ensure_columns(self) -> None:
+        """Non-destructively migrate older SQLite schemas in-place."""
+        migrations: dict[str, list[tuple[str, str]]] = {
+            "nodes": [("locked_balance", "REAL NOT NULL DEFAULT 0.0")],
+            "channels": [
+                ("qkd_auth_tag", "TEXT"),
+                ("pqc_sig_verified", "INTEGER NOT NULL DEFAULT 0"),
+                ("pqc_public_key", "TEXT"),
+                ("transport_mode", "TEXT NOT NULL DEFAULT 'direct_fiber'"),
+                ("depolarizing_p", "REAL NOT NULL DEFAULT 0.0"),
+                ("route_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ],
+            "bb84_sessions": [
+                ("transport_mode", "TEXT NOT NULL DEFAULT 'direct_fiber'"),
+                ("distance_km", "REAL NOT NULL DEFAULT 0.0"),
+                ("link_loss_db", "REAL NOT NULL DEFAULT 0.0"),
+                ("realistic_optics", "INTEGER NOT NULL DEFAULT 0"),
+                ("key_material_hex", "TEXT"),
+                ("final_secret_bits", "INTEGER NOT NULL DEFAULT 0"),
+                ("consumed", "INTEGER NOT NULL DEFAULT 0"),
+                ("consumed_channel_id", "TEXT"),
+            ],
+        }
+        for table, cols in migrations.items():
+            existing = {
+                row["name"]
+                for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            for col_name, col_ddl in cols:
+                if col_name not in existing:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_ddl}")
+        self._conn.commit()
+
     def _seeded(self) -> bool:
         row = self._conn.execute("SELECT value FROM meta WHERE key = 'seeded'").fetchone()
         return bool(row and row["value"] == "1")
@@ -233,7 +283,7 @@ class LabDB:
                 """
             )
             self._conn.executemany(
-                "INSERT INTO nodes (id, city, operator, lat, lon, balance, role) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO nodes (id, city, operator, lat, lon, balance, locked_balance, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 SEED_NODES,
             )
             self._conn.executemany(
@@ -265,21 +315,21 @@ class LabDB:
             self.log_event(
                 "quantum",
                 "genesis",
-                "QEL Oracle Engine initialized. Genesis block #1 woven with Weaver network.",
+                "QEL Control Plane initialized. Genesis block #1 woven with ETSI QKD 014 & WOTS+-SHA256 PQC support.",
                 None,
                 now,
             )
             self.log_event(
                 "info",
                 "network",
-                "Weaver nodes online: Delhi, Zurich, San Francisco, Tokyo.",
+                "Weaver nodes online: Delhi, Zurich, San Francisco, Tokyo (+ LEO Satellite FSO relay).",
                 None,
                 now,
             )
             self.log_event(
                 "quantum",
                 "covenant",
-                "Quantum Covenant seeded: Anjali's Monsoon Crop Insurance held in superposition (< 150 mm).",
+                "Quantum Covenant seeded & escrowed: Anjali's Monsoon Crop Insurance (< 150 mm).",
                 SEED_COVENANT[0],
                 now,
             )

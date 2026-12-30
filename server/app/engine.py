@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import sqlite3
 import time
 from uuid import uuid4
 
@@ -8,7 +11,9 @@ from .crypto import (
     compute_block_hash,
     compute_leaf_hash,
     compute_merkle_root,
+    compute_qkd_hmac,
     generate_merkle_proof,
+    pqc_verify,
     verify_merkle_proof,
 )
 from .db import LabDB
@@ -17,6 +22,9 @@ from .models import (
     BlockRecord,
     ChainAuditResponse,
     ChshResult,
+    EtsiKeyContainerResponse,
+    EtsiKeyItem,
+    EtsiStatusResponse,
     HubNode,
     LabMetrics,
     LabSnapshot,
@@ -31,13 +39,17 @@ from .models import (
     TamperSimulationResponse,
     TelemetryEvent,
     TokenomicsSnapshot,
+    TransportMode,
 )
 from .quantum import (
+    compute_leo_satellite_link,
     distance_to_depolarizing_p,
+    estimate_optical_link_metrics,
     find_repeater_path,
     haversine_km,
     measure_entangled_state,
     prepare_entangled_state,
+    resolve_link_transport,
     run_chsh_experiment,
     simulate_bb84,
 )
@@ -54,14 +66,31 @@ CHY_SUPPLY_CAP = 1_000_000.0
 CHY_BASE_WEAVE_REWARD = 50.0
 
 
+def _normalize_sae_node_id(sae_id: str) -> str:
+    cleaned = sae_id.strip().lower()
+    for prefix in ("sae-", "kme-", "urn:etsi:qkd:sae:"):
+        if cleaned.startswith(prefix):
+            cleaned = cleaned[len(prefix) :]
+    return cleaned
+
+
 class QELLabEngine:
-    def __init__(self, db: LabDB, pow_difficulty: int = 2) -> None:
+    def __init__(
+        self,
+        db: LabDB,
+        pow_difficulty: int = 2,
+        workspace_id: str = "default",
+    ) -> None:
         self.db = db
         self.pow_difficulty = pow_difficulty
+        self.workspace_id = workspace_id
         self._target = "0" * pow_difficulty
 
     def _to_channel(self, row, mined_block_index: int | None) -> QuantumChannel:
+        keys = row.keys()
         sv = json.loads(row["statevector_json"])
+        route_raw = row["route_json"] if "route_json" in keys and row["route_json"] else "[]"
+        route = json.loads(route_raw) or [row["sender_id"], row["recipient_id"]]
         return QuantumChannel(
             channel_id=row["channel_id"],
             sender_id=row["sender_id"],
@@ -69,6 +98,12 @@ class QELLabEngine:
             amount=row["amount"],
             asset_id=row["asset_id"],
             qkd_session_id=row["qkd_session_id"],
+            qkd_auth_tag=row["qkd_auth_tag"] if "qkd_auth_tag" in keys else None,
+            pqc_sig_verified=bool(row["pqc_sig_verified"]) if "pqc_sig_verified" in keys else False,
+            pqc_public_key=row["pqc_public_key"] if "pqc_public_key" in keys else None,
+            transport_mode=(row["transport_mode"] if "transport_mode" in keys and row["transport_mode"] else "direct_fiber"),
+            depolarizing_p=float(row["depolarizing_p"]) if "depolarizing_p" in keys else 0.0,
+            route=route,
             theta_deg=row["theta_deg"],
             statevector=StatevectorSnapshot(**sv),
             state=row["state"],
@@ -80,10 +115,15 @@ class QELLabEngine:
         )
 
     def _to_bb84(self, row) -> Bb84Session:
+        keys = row.keys()
         return Bb84Session(
             session_id=row["session_id"],
             sender_id=row["sender_id"],
             recipient_id=row["recipient_id"],
+            transport_mode=(row["transport_mode"] if "transport_mode" in keys and row["transport_mode"] else "direct_fiber"),
+            distance_km=float(row["distance_km"]) if "distance_km" in keys else 0.0,
+            link_loss_db=float(row["link_loss_db"]) if "link_loss_db" in keys else 0.0,
+            realistic_optics=bool(row["realistic_optics"]) if "realistic_optics" in keys else False,
             num_qubits=row["num_qubits"],
             eve_present=bool(row["eve_present"]),
             eve_intercept_rate=row["eve_intercept_rate"],
@@ -95,7 +135,9 @@ class QELLabEngine:
             status=row["status"],
             key_fingerprint=row["key_fingerprint"],
             sifted_key_preview=row["sifted_key_preview"],
-            final_secret_bits=int(row["final_secret_bits"]) if "final_secret_bits" in row.keys() else 0,
+            final_secret_bits=int(row["final_secret_bits"]) if "final_secret_bits" in keys else 0,
+            consumed=bool(row["consumed"]) if "consumed" in keys else False,
+            consumed_channel_id=row["consumed_channel_id"] if "consumed_channel_id" in keys else None,
             created_at=row["created_at"],
             pulses=json.loads(row["pulses_json"]),
         )
@@ -107,6 +149,15 @@ class QELLabEngine:
         ).fetchone()
         return int(row["idx"]) if row and row["idx"] is not None else None
 
+    @staticmethod
+    def _effective_transport(
+        use_repeaters: bool,
+        transport_mode: TransportMode | None,
+    ) -> TransportMode:
+        if transport_mode is not None:
+            return transport_mode
+        return "repeater_mesh" if use_repeaters else "direct_fiber"
+
     def create_channel(
         self,
         sender_id: str,
@@ -116,7 +167,11 @@ class QELLabEngine:
         asset_id: str | None = None,
         qkd_session_id: str | None = None,
         use_repeaters: bool = False,
+        transport_mode: TransportMode | None = None,
         auto_mine: bool = True,
+        pqc_public_key: str | None = None,
+        pqc_message: str | None = None,
+        pqc_signature: list[str] | None = None,
     ) -> tuple[QuantumChannel, BlockRecord | None]:
         if sender_id == recipient_id:
             raise LabError("Sender and recipient must be different quantum hubs.")
@@ -124,6 +179,28 @@ class QELLabEngine:
             raise LabError("Amount must be positive.")
 
         amount = round(float(amount), 4)
+        mode = self._effective_transport(use_repeaters, transport_mode)
+
+        # Optional Post-Quantum WOTS+-SHA256 transfer signature verification
+        pqc_verified = False
+        if any(x is not None for x in (pqc_public_key, pqc_message, pqc_signature)):
+            if not (pqc_public_key and pqc_message and pqc_signature):
+                raise LabError(
+                    "Incomplete Post-Quantum signature bundle (require public_key, message, and signature).",
+                    status_code=401,
+                )
+            expected_prefix = f"QEL-TRANSFER:{sender_id}:{recipient_id}:{amount:.4f}:"
+            if not pqc_message.startswith(expected_prefix):
+                raise LabError(
+                    "PQC signed intent payload does not match channel sender, recipient, or amount.",
+                    status_code=401,
+                )
+            if not pqc_verify(pqc_message, pqc_signature, pqc_public_key):
+                raise LabError(
+                    "Invalid Post-Quantum WOTS+-SHA256 authorization signature.",
+                    status_code=401,
+                )
+            pqc_verified = True
 
         with self.db.lock():
             conn = self.db.conn
@@ -131,12 +208,20 @@ class QELLabEngine:
             recipient = conn.execute("SELECT * FROM nodes WHERE id = ?", (recipient_id,)).fetchone()
             if not sender or not recipient:
                 raise LabError("Unknown quantum hub node.", status_code=404)
-            if sender["balance"] < amount:
+
+            locked = float(sender["locked_balance"]) if "locked_balance" in sender.keys() else 0.0
+            available = round(float(sender["balance"]) - locked, 4)
+            if available < amount:
                 raise LabError(
-                    f"{sender['city']} has insufficient balance ({sender['balance']:.2f} < {amount:.2f} Q)."
+                    f"{sender['city']} has insufficient available balance "
+                    f"({available:.2f} available after {locked:.2f} escrowed < {amount:.2f} CHY)."
                 )
-            dist_km = haversine_km(sender["lat"], sender["lon"], recipient["lat"], recipient["lon"])
-            noise_p = distance_to_depolarizing_p(dist_km, use_repeaters=use_repeaters)
+
+            all_nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes ORDER BY id ASC").fetchall()]
+            link_res = resolve_link_transport(all_nodes, sender_id, recipient_id, mode)
+            dist_km = float(link_res["distance_km"])
+            noise_p = float(link_res["depolarizing_p"])
+            route = list(link_res["route"])
             sv = prepare_entangled_state(theta_deg, depolarizing_p=noise_p)
 
             asset = None
@@ -149,48 +234,76 @@ class QELLabEngine:
                 if asset["status"] == "superposed":
                     raise LabError(f"{asset['name']} is already in an unobserved superposition.")
 
+            qkd = None
             if qkd_session_id:
                 qkd = conn.execute("SELECT * FROM bb84_sessions WHERE session_id = ?", (qkd_session_id,)).fetchone()
                 if not qkd:
                     raise LabError("Referenced BB84 session not found.", status_code=404)
                 if qkd["status"] != "secure":
                     raise LabError("Cannot attach a compromised BB84 session key.")
+                if {qkd["sender_id"], qkd["recipient_id"]} != {sender_id, recipient_id}:
+                    raise LabError(
+                        "BB84 session endpoints do not match this channel's sender and recipient hubs."
+                    )
+                if "consumed" in qkd.keys() and bool(qkd["consumed"]):
+                    raise LabError(
+                        "BB84 session key has already been consumed (strict one-time key policy).",
+                        status_code=409,
+                    )
 
             now = round(time.time(), 6)
             channel_id = uuid4().hex
             primary_id = uuid4().hex
             conjugate_id = uuid4().hex
 
-            primary_leaf = compute_leaf_hash(
-                {
-                    "id": primary_id,
-                    "channel_id": channel_id,
-                    "sender_id": sender_id,
-                    "recipient_id": recipient_id,
-                    "amount": amount,
-                    "leg": "primary",
-                    "theta_deg": round(sv.theta_deg, 2),
-                }
-            )
-            conjugate_leaf = compute_leaf_hash(
-                {
-                    "id": conjugate_id,
-                    "channel_id": channel_id,
-                    "sender_id": recipient_id,
-                    "recipient_id": sender_id,
-                    "amount": -amount,
-                    "leg": "conjugate",
-                    "theta_deg": round(sv.theta_deg, 2),
-                }
+            primary_payload = {
+                "id": primary_id,
+                "channel_id": channel_id,
+                "sender_id": sender_id,
+                "recipient_id": recipient_id,
+                "amount": amount,
+                "leg": "primary",
+                "theta_deg": round(sv.theta_deg, 2),
+            }
+            conjugate_payload = {
+                "id": conjugate_id,
+                "channel_id": channel_id,
+                "sender_id": recipient_id,
+                "recipient_id": sender_id,
+                "amount": -amount,
+                "leg": "conjugate",
+                "theta_deg": round(sv.theta_deg, 2),
+            }
+            primary_leaf = compute_leaf_hash(primary_payload)
+            conjugate_leaf = compute_leaf_hash(conjugate_payload)
+
+            qkd_auth_tag = None
+            if qkd is not None:
+                km_hex = (
+                    qkd["key_material_hex"]
+                    if ("key_material_hex" in qkd.keys() and qkd["key_material_hex"])
+                    else hashlib.sha256((qkd["key_fingerprint"] or channel_id).encode("utf-8")).hexdigest()
+                )
+                qkd_auth_tag = compute_qkd_hmac(km_hex, primary_payload)
+                conn.execute(
+                    "UPDATE bb84_sessions SET consumed = 1, consumed_channel_id = ? WHERE session_id = ?",
+                    (channel_id, qkd_session_id),
+                )
+
+            # Atomic escrow lock on sender hub while channel remains in superposition
+            conn.execute(
+                "UPDATE nodes SET locked_balance = ROUND(locked_balance + ?, 4) WHERE id = ?",
+                (amount, sender_id),
             )
 
             conn.execute(
                 """
                 INSERT INTO channels (
                     channel_id, sender_id, recipient_id, amount, asset_id, qkd_session_id,
-                    theta_deg, statevector_json, state, measurement_outcome, measurement_roll,
-                    created_at, collapsed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'superposed', NULL, NULL, ?, NULL)
+                    qkd_auth_tag, pqc_sig_verified, pqc_public_key, transport_mode,
+                    depolarizing_p, route_json, theta_deg, statevector_json, state,
+                    measurement_outcome, measurement_roll, created_at, collapsed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'superposed', NULL, NULL, ?, NULL)
                 """,
                 (
                     channel_id,
@@ -199,6 +312,12 @@ class QELLabEngine:
                     amount,
                     asset_id,
                     qkd_session_id,
+                    qkd_auth_tag,
+                    1 if pqc_verified else 0,
+                    pqc_public_key if pqc_verified else None,
+                    mode,
+                    noise_p,
+                    json.dumps(route),
                     sv.theta_deg,
                     json.dumps(sv.as_dict()),
                     now,
@@ -222,13 +341,18 @@ class QELLabEngine:
                     (channel_id, asset_id),
                 )
 
+            badges: list[str] = [mode.replace("_", " ")]
+            if qkd_auth_tag:
+                badges.append(f"QKD-HMAC:{qkd_auth_tag[:8]}")
+            if pqc_verified:
+                badges.append("WOTS+-PQC")
             asset_note = f" + {asset['name']}" if asset else ""
             self.db.log_event(
                 "quantum",
                 "entangle",
-                f"Prepared |ψ({sv.theta_deg:.0f}°)⟩ on channel {channel_id[:8]}: "
+                f"Prepared |ψ({sv.theta_deg:.0f}°)⟩ on channel {channel_id[:8]} ({', '.join(badges)}): "
                 f"{sender['city']} → {recipient['city']} ({dist_km:.0f} km, p={noise_p:.2f}, "
-                f"{amount:.0f} Q{asset_note}, P(|00⟩)={sv.prob_00 * 100:.1f}%, CHSH S={sv.chsh_s:.3f}).",
+                f"{amount:.0f} CHY escrowed{asset_note}, P(|00⟩)={sv.prob_00 * 100:.1f}%, CHSH S={sv.chsh_s:.3f}).",
                 channel_id,
                 now,
             )
@@ -267,7 +391,6 @@ class QELLabEngine:
             )
             conn.execute("UPDATE txs SET block_index = ? WHERE block_index IS NULL", (idx,))
 
-            # Proof-of-Existence Chhaya (CHY) weaving reward with smooth supply-cap decay
             circ_row = conn.execute("SELECT SUM(balance) AS total FROM nodes").fetchone()
             circ = float(circ_row["total"] or 0.0)
             remaining_ratio = max(0.0, 1.0 - circ / CHY_SUPPLY_CAP)
@@ -323,10 +446,17 @@ class QELLabEngine:
             if ch["state"] != "superposed":
                 raise LabError("Channel wavefunction has already collapsed.", status_code=409)
 
-            outcome, roll, sv = measure_entangled_state(ch["theta_deg"], mode)
+            noise_p = float(ch["depolarizing_p"]) if "depolarizing_p" in ch.keys() else 0.0
+            outcome, roll, sv = measure_entangled_state(ch["theta_deg"], mode, depolarizing_p=noise_p)
             sender = conn.execute("SELECT * FROM nodes WHERE id = ?", (ch["sender_id"],)).fetchone()
             recipient = conn.execute("SELECT * FROM nodes WHERE id = ?", (ch["recipient_id"],)).fetchone()
             now = round(time.time(), 6)
+
+            # Release sender escrow lock
+            conn.execute(
+                "UPDATE nodes SET locked_balance = MAX(0.0, ROUND(locked_balance - ?, 4)) WHERE id = ?",
+                (ch["amount"], ch["sender_id"]),
+            )
 
             confirm = outcome == "00"
             insufficient = confirm and sender["balance"] < ch["amount"]
@@ -334,6 +464,7 @@ class QELLabEngine:
                 confirm = False
                 outcome = "11"
 
+            p_norm = sv.prob_00 / max(1e-9, sv.prob_00 + sv.prob_11)
             if confirm:
                 new_state = "confirmed"
                 conn.execute(
@@ -357,12 +488,12 @@ class QELLabEngine:
                         "UPDATE assets SET owner_node_id = ?, status = 'anchored', active_channel_id = NULL WHERE id = ?",
                         (ch["recipient_id"], ch["asset_id"]),
                     )
-                detail = f"roll={roll:.3f} < P(|00⟩)={sv.prob_00:.3f}" if roll is not None else "forced |00⟩"
+                detail = f"roll={roll:.3f} < P(|00⟩)={p_norm:.3f} (p={noise_p:.2f})" if roll is not None else "forced |00⟩"
                 self.db.log_event(
                     "success",
                     "measure",
                     f"Channel {channel_id[:8]} collapsed to |00⟩ ({detail}) → SETTLED "
-                    f"{ch['amount']:.0f} Q from {sender['city']} to {recipient['city']}.",
+                    f"{ch['amount']:.0f} CHY from {sender['city']} to {recipient['city']}.",
                     channel_id,
                     now,
                 )
@@ -377,13 +508,13 @@ class QELLabEngine:
                 reason = (
                     "insufficient sender balance"
                     if insufficient
-                    else (f"roll={roll:.3f} ≥ P(|00⟩)={sv.prob_00:.3f}" if roll is not None else "forced |11⟩")
+                    else (f"roll={roll:.3f} ≥ P(|00⟩)={p_norm:.3f} (p={noise_p:.2f})" if roll is not None else "forced |11⟩")
                 )
                 self.db.log_event(
                     "warn",
                     "measure",
                     f"Channel {channel_id[:8]} collapsed to |11⟩ ({reason}) → VOIDED; "
-                    f"state preserved at {sender['city']}.",
+                    f"escrow unlocked at {sender['city']}.",
                     channel_id,
                     now,
                 )
@@ -411,7 +542,6 @@ class QELLabEngine:
         with self.db.lock():
             conn = self.db.conn
             now = round(time.time(), 6)
-            updated_ch: QuantumChannel | None = None
 
             if channel_id:
                 ch = conn.execute("SELECT * FROM channels WHERE channel_id = ?", (channel_id,)).fetchone()
@@ -419,6 +549,10 @@ class QELLabEngine:
                     raise LabError("Target channel not found.", status_code=404)
                 if ch["state"] != "superposed":
                     raise LabError("Channel already collapsed; nothing to intercept.", status_code=409)
+                conn.execute(
+                    "UPDATE nodes SET locked_balance = MAX(0.0, ROUND(locked_balance - ?, 4)) WHERE id = ?",
+                    (ch["amount"], ch["sender_id"]),
+                )
                 conn.execute(
                     "UPDATE channels SET state = 'intercepted', measurement_outcome = 'eve', collapsed_at = ? WHERE channel_id = ?",
                     (now, channel_id),
@@ -431,13 +565,12 @@ class QELLabEngine:
                     )
                 msg = (
                     f"[EVE DETECTED] {attacker} disturbed superposed channel {channel_id[:8]}. "
-                    f"Coherence lost; both legs voided and asset anchored safely."
+                    f"Coherence lost; escrow unlocked, both legs voided, and asset anchored safely."
                 )
                 self.db.log_event("critical", "security", msg, channel_id, now)
                 conn.commit()
                 row = conn.execute("SELECT * FROM channels WHERE channel_id = ?", (channel_id,)).fetchone()
-                updated_ch = self._to_channel(row, self._channel_block(conn, channel_id))
-                return msg, updated_ch
+                return msg, self._to_channel(row, self._channel_block(conn, channel_id))
 
             target = "quantum channel"
             if asset_id:
@@ -458,6 +591,8 @@ class QELLabEngine:
         num_qubits: int = 32,
         eve_present: bool = False,
         eve_intercept_rate: float = 1.0,
+        transport_mode: TransportMode = "direct_fiber",
+        realistic_optics: bool = False,
     ) -> Bb84Session:
         if sender_id == recipient_id:
             raise LabError("Select two distinct hubs for BB84 key exchange.")
@@ -468,22 +603,39 @@ class QELLabEngine:
             if not sender or not recipient:
                 raise LabError("Unknown quantum hub node.", status_code=404)
 
-            result = simulate_bb84(num_qubits, eve_present, eve_intercept_rate)
+            all_nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes ORDER BY id ASC").fetchall()]
+            link_res = resolve_link_transport(all_nodes, sender_id, recipient_id, transport_mode)
+            hops = max(1, len(link_res["route"]) - 1)
+            opt = estimate_optical_link_metrics(link_res["distance_km"], transport_mode, hops)
+            chan_err = opt["expected_optical_qber"] if realistic_optics else 0.0
+
+            result = simulate_bb84(
+                num_qubits=num_qubits,
+                eve_present=eve_present,
+                eve_intercept_rate=eve_intercept_rate,
+                channel_error_rate=chan_err,
+            )
             session_id = uuid4().hex
             now = round(time.time(), 6)
             conn.execute(
                 """
                 INSERT INTO bb84_sessions (
-                    session_id, sender_id, recipient_id, num_qubits, eve_present,
+                    session_id, sender_id, recipient_id, transport_mode, distance_km,
+                    link_loss_db, realistic_optics, num_qubits, eve_present,
                     eve_intercept_rate, eve_intercepts, sifted_length, mismatches,
-                    qber, threshold, status, key_fingerprint, sifted_key_preview,
-                    final_secret_bits, pulses_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    qber, threshold, status, key_fingerprint, key_material_hex,
+                    sifted_key_preview, final_secret_bits, consumed, consumed_channel_id,
+                    pulses_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)
                 """,
                 (
                     session_id,
                     sender_id,
                     recipient_id,
+                    transport_mode,
+                    link_res["distance_km"],
+                    opt["link_loss_db"],
+                    1 if realistic_optics else 0,
                     result["num_qubits"],
                     1 if result["eve_present"] else 0,
                     result["eve_intercept_rate"],
@@ -494,6 +646,7 @@ class QELLabEngine:
                     result["threshold"],
                     result["status"],
                     result["key_fingerprint"],
+                    result["key_material_hex"],
                     result["sifted_key_preview"],
                     result["final_secret_bits"],
                     json.dumps(result["pulses"]),
@@ -504,7 +657,8 @@ class QELLabEngine:
             self.db.log_event(
                 level,
                 "bb84",
-                f"BB84 {sender['city']} ↔ {recipient['city']} ({result['num_qubits']} qubits, "
+                f"BB84 {sender['city']} ↔ {recipient['city']} ({transport_mode.replace('_', ' ')}, "
+                f"{link_res['distance_km']:.0f} km, {opt['link_loss_db']:.1f} dB, {result['num_qubits']}q, "
                 f"Eve={'ON' if eve_present else 'OFF'}): sifted={result['sifted_length']}, "
                 f"QBER={result['qber'] * 100:.1f}% → {result['status'].upper()}.",
                 session_id,
@@ -513,6 +667,143 @@ class QELLabEngine:
             conn.commit()
             row = conn.execute("SELECT * FROM bb84_sessions WHERE session_id = ?", (session_id,)).fetchone()
             return self._to_bb84(row)
+
+    # -----------------------------------------------------------------------
+    # ETSI GS QKD 014 Standard Key Delivery Interface
+    # -----------------------------------------------------------------------
+
+    def _resolve_sae_pair(self, conn, master_sae_id: str, slave_sae_id: str) -> tuple[sqlite3.Row, sqlite3.Row]:
+        m_id = _normalize_sae_node_id(master_sae_id)
+        s_id = _normalize_sae_node_id(slave_sae_id)
+        if m_id == s_id:
+            raise LabError("Master SAE and Slave SAE must map to distinct quantum hubs.")
+        m_node = conn.execute("SELECT * FROM nodes WHERE id = ?", (m_id,)).fetchone()
+        s_node = conn.execute("SELECT * FROM nodes WHERE id = ?", (s_id,)).fetchone()
+        if not m_node or not s_node:
+            raise LabError(f"Unknown SAE hub mapping ('{m_id}' ↔ '{s_id}').", status_code=404)
+        return m_node, s_node
+
+    def etsi_status(self, master_sae_id: str, slave_sae_id: str) -> EtsiStatusResponse:
+        with self.db.lock():
+            conn = self.db.conn
+            m_node, s_node = self._resolve_sae_pair(conn, master_sae_id, slave_sae_id)
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt FROM bb84_sessions
+                WHERE status = 'secure' AND consumed = 0
+                  AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
+                """,
+                (m_node["id"], s_node["id"], s_node["id"], m_node["id"]),
+            ).fetchone()
+            return EtsiStatusResponse(
+                source_KME_ID=f"kme-{m_node['id']}",
+                target_KME_ID=f"kme-{s_node['id']}",
+                master_SAE_ID=f"sae-{m_node['id']}",
+                slave_SAE_ID=f"sae-{s_node['id']}",
+                stored_key_count=int(row["cnt"] or 0),
+            )
+
+    def etsi_enc_keys(
+        self,
+        master_sae_id: str,
+        slave_sae_id: str,
+        number: int = 1,
+        transport_mode: TransportMode = "leo_satellite",
+    ) -> EtsiKeyContainerResponse:
+        count = max(1, min(8, int(number)))
+        with self.db.lock():
+            conn = self.db.conn
+            m_node, s_node = self._resolve_sae_pair(conn, master_sae_id, slave_sae_id)
+
+            avail = list(
+                conn.execute(
+                    """
+                    SELECT * FROM bb84_sessions
+                    WHERE status = 'secure' AND consumed = 0
+                      AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
+                    ORDER BY created_at ASC LIMIT ?
+                    """,
+                    (m_node["id"], s_node["id"], s_node["id"], m_node["id"], count),
+                ).fetchall()
+            )
+
+            # Auto-distill fresh 64-qubit BB84 sessions on demand when buffer has < count keys
+            while len(avail) < count:
+                self.run_bb84(
+                    sender_id=m_node["id"],
+                    recipient_id=s_node["id"],
+                    num_qubits=64,
+                    eve_present=False,
+                    transport_mode=transport_mode,
+                    realistic_optics=True,
+                )
+                avail = list(
+                    conn.execute(
+                        """
+                        SELECT * FROM bb84_sessions
+                        WHERE status = 'secure' AND consumed = 0
+                          AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
+                        ORDER BY created_at ASC LIMIT ?
+                        """,
+                        (m_node["id"], s_node["id"], s_node["id"], m_node["id"], count),
+                    ).fetchall()
+                )
+
+            items: list[EtsiKeyItem] = []
+            for s_row in avail[:count]:
+                km_hex = (
+                    s_row["key_material_hex"]
+                    if ("key_material_hex" in s_row.keys() and s_row["key_material_hex"])
+                    else hashlib.sha256((s_row["key_fingerprint"] or s_row["session_id"]).encode("utf-8")).hexdigest()
+                )
+                b64_key = base64.b64encode(bytes.fromhex(km_hex)).decode("ascii")
+                conn.execute(
+                    "UPDATE bb84_sessions SET consumed = 1, consumed_channel_id = 'etsi-qkd-014' WHERE session_id = ?",
+                    (s_row["session_id"],),
+                )
+                items.append(EtsiKeyItem(key_ID=s_row["session_id"], key=b64_key))
+
+            self.db.log_event(
+                "success",
+                "etsi-qkd",
+                f"ETSI GS QKD 014 delivered {len(items)}×256-bit key(s) for sae-{m_node['id']} → sae-{s_node['id']}.",
+                items[0].key_ID if items else None,
+            )
+            conn.commit()
+            return EtsiKeyContainerResponse(keys=items)
+
+    def etsi_dec_keys(
+        self,
+        slave_sae_id: str,
+        master_sae_id: str,
+        key_ids: list[str],
+    ) -> EtsiKeyContainerResponse:
+        if not key_ids:
+            raise LabError("At least one key_ID is required.")
+        with self.db.lock():
+            conn = self.db.conn
+            m_node, s_node = self._resolve_sae_pair(conn, master_sae_id, slave_sae_id)
+            expected_pair = {m_node["id"], s_node["id"]}
+            items: list[EtsiKeyItem] = []
+            for kid in key_ids:
+                row = conn.execute("SELECT * FROM bb84_sessions WHERE session_id = ?", (kid,)).fetchone()
+                if not row:
+                    raise LabError(f"ETSI key_ID '{kid}' not found.", status_code=404)
+                if row["status"] != "secure":
+                    raise LabError(f"ETSI key_ID '{kid}' was compromised and discarded.", status_code=410)
+                if {row["sender_id"], row["recipient_id"]} != expected_pair:
+                    raise LabError(
+                        f"Unauthorized SAE pair for key_ID '{kid}'.",
+                        status_code=403,
+                    )
+                km_hex = (
+                    row["key_material_hex"]
+                    if ("key_material_hex" in row.keys() and row["key_material_hex"])
+                    else hashlib.sha256((row["key_fingerprint"] or row["session_id"]).encode("utf-8")).hexdigest()
+                )
+                b64_key = base64.b64encode(bytes.fromhex(km_hex)).decode("ascii")
+                items.append(EtsiKeyItem(key_ID=kid, key=b64_key))
+            return EtsiKeyContainerResponse(keys=items)
 
     def _compute_links(self, nodes: list[HubNode]) -> list[LinkNoiseInfo]:
         raw_nodes = [n.model_dump() for n in nodes]
@@ -525,8 +816,11 @@ class QELLabEngine:
                 p_direct = distance_to_depolarizing_p(dist, use_repeaters=False)
                 route = find_repeater_path(raw_nodes, a.id, b.id)
                 p_rep = route["depolarizing_p"]
+                sat = compute_leo_satellite_link(dist)
+                p_sat = float(sat["depolarizing_p"])
                 s_direct = prepare_entangled_state(90.0, depolarizing_p=p_direct).chsh_s
                 s_rep = prepare_entangled_state(90.0, depolarizing_p=p_rep).chsh_s
+                s_sat = prepare_entangled_state(90.0, depolarizing_p=p_sat).chsh_s
                 links.append(
                     LinkNoiseInfo(
                         sender_id=a.id,
@@ -534,11 +828,15 @@ class QELLabEngine:
                         distance_km=round(dist, 1),
                         noise_direct_p=round(p_direct, 4),
                         noise_repeater_p=round(p_rep, 4),
+                        noise_satellite_p=round(p_sat, 4),
                         max_s_direct=round(s_direct, 4),
                         max_s_repeater=round(s_rep, 4),
+                        max_s_satellite=round(s_sat, 4),
                         repeater_path=route["path"],
                         repeater_swaps=route["swaps"],
                         repeater_distance_km=route["total_distance_km"],
+                        satellite_loss_db=float(sat["link_loss_db"]),
+                        satellite_oisl_hops=int(sat["oisl_hops"]),
                     )
                 )
         return links
@@ -550,10 +848,12 @@ class QELLabEngine:
         theta_deg: float = 90.0,
         shots_per_setting: int = 400,
         use_repeaters: bool = False,
+        transport_mode: TransportMode | None = None,
         manual_noise_p: float | None = None,
     ) -> ChshResult:
         if sender_id == recipient_id:
             raise LabError("Select two distinct quantum hubs for a CHSH Bell test.")
+        mode = self._effective_transport(use_repeaters, transport_mode)
         with self.db.lock():
             conn = self.db.conn
             sender = conn.execute("SELECT * FROM nodes WHERE id = ?", (sender_id,)).fetchone()
@@ -562,16 +862,12 @@ class QELLabEngine:
                 raise LabError("Unknown quantum hub node.", status_code=404)
 
             all_nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes ORDER BY id ASC").fetchall()]
-            route = find_repeater_path(all_nodes, sender_id, recipient_id)
+            link_res = resolve_link_transport(all_nodes, sender_id, recipient_id, mode)
             dist_km = haversine_km(sender["lat"], sender["lon"], recipient["lat"], recipient["lon"])
             noise_p = (
                 float(manual_noise_p)
                 if manual_noise_p is not None
-                else (
-                    route["depolarizing_p"]
-                    if use_repeaters
-                    else distance_to_depolarizing_p(dist_km, use_repeaters=False)
-                )
+                else float(link_res["depolarizing_p"])
             )
             res = run_chsh_experiment(
                 theta_deg=theta_deg,
@@ -584,10 +880,11 @@ class QELLabEngine:
                 "run_id": run_id,
                 "sender_id": sender_id,
                 "recipient_id": recipient_id,
-                "distance_km": route["total_distance_km"] if use_repeaters else round(dist_km, 1),
-                "use_repeaters": use_repeaters,
-                "repeater_path": route["path"] if use_repeaters else [sender_id, recipient_id],
-                "repeater_swaps": route["swaps"] if use_repeaters else 0,
+                "transport_mode": mode,
+                "distance_km": float(link_res["distance_km"]),
+                "use_repeaters": mode == "repeater_mesh",
+                "repeater_path": list(link_res["route"]),
+                "repeater_swaps": int(link_res["swaps"]),
                 "created_at": now,
                 **res,
             }
@@ -604,7 +901,7 @@ class QELLabEngine:
                     sender_id,
                     recipient_id,
                     record["distance_km"],
-                    1 if use_repeaters else 0,
+                    1 if mode != "direct_fiber" else 0,
                     res["theta_deg"],
                     res["shots_per_setting"],
                     res["depolarizing_p"],
@@ -618,8 +915,8 @@ class QELLabEngine:
             self.db.log_event(
                 level,
                 "chsh",
-                f"CHSH {sender['city']} ↔ {recipient['city']} ({dist_km:.0f} km, p={res['depolarizing_p']:.2f}, "
-                f"θ={res['theta_deg']:.0f}°, {shots_per_setting} shots): "
+                f"CHSH {sender['city']} ↔ {recipient['city']} ({mode.replace('_', ' ')}, {dist_km:.0f} km, "
+                f"p={res['depolarizing_p']:.2f}, θ={res['theta_deg']:.0f}°, {shots_per_setting} shots): "
                 f"S={res['s_exp']:.3f} ± {res['std_err']:.3f} → {verdict}.",
                 run_id,
                 now,
@@ -655,7 +952,7 @@ class QELLabEngine:
                 raise LabError("Network limit reached (max 12 hubs).", status_code=400)
 
             conn.execute(
-                "INSERT INTO nodes (id, city, operator, lat, lon, balance, role) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO nodes (id, city, operator, lat, lon, balance, locked_balance, role) VALUES (?, ?, ?, ?, ?, ?, 0.0, ?)",
                 (node_id, city.strip(), operator.strip(), round(lat, 4), round(lon, 4), round(balance, 4), role.strip()),
             )
             self.db.log_event(
@@ -686,6 +983,12 @@ class QELLabEngine:
             ).fetchone()
             if active_ch:
                 raise LabError(f"Cannot remove {row['city']}: referenced by channel history.")
+            active_cov = conn.execute(
+                "SELECT 1 FROM covenants WHERE (beneficiary_node_id = ? OR underwriter_node_id = ?) LIMIT 1",
+                (node_id, node_id),
+            ).fetchone()
+            if active_cov:
+                raise LabError(f"Cannot remove {row['city']}: referenced by covenant history.")
 
             conn.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
             self.db.log_event("warn", "network", f"Hub offline: {row['city']} removed from topology.", node_id)
@@ -704,12 +1007,39 @@ class QELLabEngine:
     ) -> QuantumCovenant:
         if beneficiary_node_id == underwriter_node_id:
             raise LabError("Beneficiary and underwriter must be distinct Weaver nodes.")
+        prem = round(float(premium_chy), 4)
+        pay = round(float(payout_chy), 4)
+        if prem <= 0 or pay <= 0:
+            raise LabError("Covenant premium and payout must be positive.")
+
         with self.db.lock():
             conn = self.db.conn
             b_node = conn.execute("SELECT * FROM nodes WHERE id = ?", (beneficiary_node_id,)).fetchone()
             u_node = conn.execute("SELECT * FROM nodes WHERE id = ?", (underwriter_node_id,)).fetchone()
             if not b_node or not u_node:
                 raise LabError("Unknown Weaver node for Quantum Covenant.", status_code=404)
+
+            b_avail = round(float(b_node["balance"]) - float(b_node["locked_balance"]), 4)
+            u_avail = round(float(u_node["balance"]) - float(u_node["locked_balance"]), 4)
+            if b_avail < prem:
+                raise LabError(
+                    f"Beneficiary hub {b_node['city']} lacks available balance for premium ({b_avail:.2f} < {prem:.2f} CHY)."
+                )
+            if u_avail < pay:
+                raise LabError(
+                    f"Underwriter hub {u_node['city']} lacks available balance to collateralize payout ({u_avail:.2f} < {pay:.2f} CHY)."
+                )
+
+            # Escrow both legs while covenant holds in superposition
+            conn.execute(
+                "UPDATE nodes SET locked_balance = ROUND(locked_balance + ?, 4) WHERE id = ?",
+                (prem, beneficiary_node_id),
+            )
+            conn.execute(
+                "UPDATE nodes SET locked_balance = ROUND(locked_balance + ?, 4) WHERE id = ?",
+                (pay, underwriter_node_id),
+            )
+
             cid = uuid4().hex[:16]
             now = round(time.time(), 6)
             conn.execute(
@@ -726,8 +1056,8 @@ class QELLabEngine:
                     beneficiary_label.strip(),
                     beneficiary_node_id,
                     underwriter_node_id,
-                    round(premium_chy, 4),
-                    round(payout_chy, 4),
+                    prem,
+                    pay,
                     round(threshold_value, 2),
                     now,
                 ),
@@ -735,8 +1065,8 @@ class QELLabEngine:
             self.db.log_event(
                 "quantum",
                 "covenant",
-                f"Covenant created: {title.strip()} ({beneficiary_label.strip()}). "
-                f"Trigger: rainfall < {threshold_value:.0f} mm → {payout_chy:.0f} CHY payout.",
+                f"Covenant created & escrowed: {title.strip()} ({beneficiary_label.strip()}). "
+                f"Trigger: rainfall < {threshold_value:.0f} mm → {pay:.0f} CHY payout.",
                 cid,
                 now,
             )
@@ -756,6 +1086,16 @@ class QELLabEngine:
             now = round(time.time(), 6)
             rainfall = round(float(observed_rainfall_mm), 2)
             trigger_met = rainfall < float(cov["threshold_value"])
+
+            # Release bilateral escrows
+            conn.execute(
+                "UPDATE nodes SET locked_balance = MAX(0.0, ROUND(locked_balance - ?, 4)) WHERE id = ?",
+                (cov["premium_chy"], cov["beneficiary_node_id"]),
+            )
+            conn.execute(
+                "UPDATE nodes SET locked_balance = MAX(0.0, ROUND(locked_balance - ?, 4)) WHERE id = ?",
+                (cov["payout_chy"], cov["underwriter_node_id"]),
+            )
 
             if trigger_met:
                 new_state = "payout"
@@ -871,7 +1211,7 @@ class QELLabEngine:
             )
 
     def simulate_tamper(self, block_index: int | None = None) -> TamperSimulationResponse:
-        """Non-destructively mutate a cloned tx leaf in a mined block to prove detection."""
+        """Non-destructively mutate ONLY the amount (+9999) of a cloned tx leaf in a mined block."""
         with self.db.lock():
             conn = self.db.conn
             if block_index is not None:
@@ -889,15 +1229,23 @@ class QELLabEngine:
                     "Block #1 is an empty genesis block. Create/mine a channel first to tamper-test a transaction."
                 )
 
+            first_tx = rows[0]
+            ch_row = conn.execute(
+                "SELECT theta_deg FROM channels WHERE channel_id = ?",
+                (first_tx["channel_id"],),
+            ).fetchone()
+            theta_val = round(float(ch_row["theta_deg"]) if ch_row else 90.0, 2)
+
             leaves = [r["leaf_hash"] for r in rows]
             tampered_first = compute_leaf_hash(
                 {
-                    "id": rows[0]["id"],
-                    "channel_id": rows[0]["channel_id"],
-                    "sender_id": rows[0]["sender_id"],
-                    "recipient_id": rows[0]["recipient_id"],
-                    "amount": float(rows[0]["amount"]) + 9999.0,  # forged amount
-                    "leg": rows[0]["leg"],
+                    "id": first_tx["id"],
+                    "channel_id": first_tx["channel_id"],
+                    "sender_id": first_tx["sender_id"],
+                    "recipient_id": first_tx["recipient_id"],
+                    "amount": float(first_tx["amount"]) + 9999.0,
+                    "leg": first_tx["leg"],
+                    "theta_deg": theta_val,
                 }
             )
             tampered_leaves = [tampered_first, *leaves[1:]]
@@ -915,7 +1263,7 @@ class QELLabEngine:
             self.db.log_event(
                 "warn",
                 "audit",
-                f"Tamper test on Block #{block['idx']} (+9999 Q forged amount): "
+                f"Tamper test on Block #{block['idx']} (+9999 CHY forged amount): "
                 f"Merkle root & PoW hash diverged — {'DETECTED' if detected else 'MISSED'} (live DB untouched).",
                 None,
             )
@@ -928,7 +1276,7 @@ class QELLabEngine:
                 recomputed_block_hash=recomputed_hash,
                 detected=detected,
                 summary=(
-                    f"Forging +9999 Q in Block #{block['idx']} invalidated both its Merkle root and "
+                    f"Forging +9999 CHY in Block #{block['idx']} invalidated both its Merkle root and "
                     f"SHA-256 block hash. Live ledger remains clean and verified."
                 ),
             )
@@ -972,18 +1320,25 @@ class QELLabEngine:
             bb84_rows = conn.execute("SELECT * FROM bb84_sessions ORDER BY created_at DESC LIMIT 20").fetchall()
             bb84_sessions = [self._to_bb84(r) for r in bb84_rows]
 
+            etsi_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM bb84_sessions WHERE status = 'secure' AND consumed = 0"
+            ).fetchone()
+            etsi_keys = int(etsi_row["cnt"] or 0)
+
             chsh_rows = conn.execute("SELECT payload_json FROM chsh_runs ORDER BY created_at DESC LIMIT 20").fetchall()
             chsh_runs = [ChshResult(**json.loads(r["payload_json"])) for r in chsh_rows]
             cov_rows = conn.execute("SELECT * FROM covenants ORDER BY created_at DESC").fetchall()
             covenants = [QuantumCovenant(**dict(r)) for r in cov_rows]
             links = self._compute_links(nodes)
             circulating = round(sum(n.balance for n in nodes), 4)
+            locked_total = round(sum(n.locked_balance for n in nodes), 4)
             rw_row = conn.execute("SELECT value FROM meta WHERE key = 'woven_rewards_chy'").fetchone()
             woven_rewards = float(rw_row["value"]) if rw_row else 0.0
             current_reward = round(CHY_BASE_WEAVE_REWARD * max(0.0, 1.0 - circulating / CHY_SUPPLY_CAP), 4)
             tokenomics = TokenomicsSnapshot(
                 supply_cap_chy=CHY_SUPPLY_CAP,
                 circulating_chy=circulating,
+                locked_escrow_chy=locked_total,
                 woven_rewards_chy=round(woven_rewards, 4),
                 current_reward_chy=current_reward,
                 base_reward_chy=CHY_BASE_WEAVE_REWARD,
@@ -1003,14 +1358,17 @@ class QELLabEngine:
                 confirmed_channels=sum(1 for c in channels if c.state == "confirmed"),
                 voided_channels=sum(1 for c in channels if c.state == "voided"),
                 intercepted_channels=sum(1 for c in channels if c.state == "intercepted"),
+                pqc_verified_channels=sum(1 for c in channels if c.pqc_sig_verified),
                 bb84_runs=len(bb84_sessions),
                 bb84_compromised=sum(1 for s in bb84_sessions if s.status == "compromised"),
+                etsi_available_keys=etsi_keys,
                 chsh_runs=len(chsh_runs),
                 superposed_covenants=sum(1 for c in covenants if c.state == "superposed"),
                 chain_valid=audit.valid,
             )
 
             return LabSnapshot(
+                workspace_id=self.workspace_id,
                 nodes=nodes,
                 assets=assets,
                 channels=channels,

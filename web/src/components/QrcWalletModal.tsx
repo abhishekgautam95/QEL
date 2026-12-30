@@ -1,50 +1,45 @@
 import { useState } from 'react';
-import { Fingerprint, Lock, ShieldCheck, X } from 'lucide-react';
+import { Cpu, Fingerprint, KeyRound, Lock, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { authenticateHardwareEnclave, pqcGenerateKeypair } from '../lib/pqc';
+import { PqcWalletKeypair } from '../types';
 
 interface QrcWalletModalProps {
   open: boolean;
   locked: boolean;
+  keypair: PqcWalletKeypair | null;
   onClose: () => void;
-  onUnlock: (signature: string) => void;
+  onUnlock: (kp: PqcWalletKeypair) => void;
   onToggleLock: (next: boolean) => void;
 }
 
 /**
- * "The Keystone" — Interactive prototype of the Quantum Resonance Chamber (QRC)
- * bio-integrated wallet described in the QEL Whitepaper.
+ * "The Keystone" — Hardware-Enclave & Winternitz WOTS+-SHA256 Post-Quantum Signer.
  *
- * Privacy guarantee (simulated): Biometric waveform processing stays strictly
- * local inside the browser; only a derived SHA-256 authorization token is emitted.
+ * Uses WebAuthn Platform Biometrics (TouchID / Windows Hello / Passkey) when available
+ * in a secure browser context to unlock a client-side WOTS+-SHA256 (67-chain hash-based
+ * post-quantum signature, NIST FIPS 205 SLH-DSA building block) verified by FastAPI.
  */
 export function QrcWalletModal({
   open,
   locked,
+  keypair,
   onClose,
   onUnlock,
   onToggleLock,
 }: QrcWalletModalProps) {
   const [syncing, setSyncing] = useState(false);
-  const [signature, setSignature] = useState<string | null>(null);
 
   if (!open) return null;
 
   const handleBioSync = async () => {
     setSyncing(true);
-    await new Promise((r) => window.setTimeout(r, 950));
-    const seed = `QRC-KEYSTONE:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-    let hash = '';
-    if (window.crypto?.subtle) {
-      const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
-      hash = Array.from(new Uint8Array(buf))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('')
-        .slice(0, 32);
-    } else {
-      hash = seed.slice(0, 24);
+    try {
+      const enclave = await authenticateHardwareEnclave();
+      const kp = await pqcGenerateKeypair(enclave.mode, enclave.credentialId);
+      onUnlock(kp);
+    } finally {
+      setSyncing(false);
     }
-    setSignature(hash);
-    setSyncing(false);
-    onUnlock(hash);
   };
 
   return (
@@ -56,9 +51,9 @@ export function QrcWalletModal({
               <Fingerprint size={18} />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white">QRC Wallet — The Keystone</h2>
+              <h2 className="text-sm font-semibold text-white">QRC Keystone — PQC Hardware Signer</h2>
               <p className="text-[10.5px] font-mono text-slate-400">
-                Simulated bio-integrated chamber · Anima (CHY) custody
+                WebAuthn Biometric Enclave · WOTS+-SHA256 Post-Quantum Key
               </p>
             </div>
           </div>
@@ -72,19 +67,28 @@ export function QrcWalletModal({
           </button>
         </div>
 
-        {/* Simulated cardiac / neural resonance waveform */}
         <div className="rounded-xl bg-[#050810] border border-slate-800 p-3 space-y-2">
           <div className="flex items-center justify-between text-[10px] font-mono">
-            <span className="text-slate-400">Coherence Chamber Resonance</span>
-            <span className={locked ? 'text-amber-300' : 'text-emerald-300'}>
-              {syncing ? 'SYNCING…' : locked ? 'LOCKED' : 'BIO-SYNCED'}
+            <span className="text-slate-400 flex items-center gap-1">
+              <Cpu size={11} className="text-cyan-400" /> Post-Quantum Enclave Status
+            </span>
+            <span className={locked && !keypair ? 'text-amber-300' : keypair ? 'text-emerald-300' : 'text-slate-400'}>
+              {syncing
+                ? 'DERIVING 67 WOTS+ CHAINS…'
+                : keypair
+                  ? keypair.enclaveMode === 'webauthn-hardware'
+                    ? 'WEBAUTHN HARDWARE READY'
+                    : 'WEBCRYPTO PQC READY'
+                  : locked
+                    ? 'LOCKED (REQUIRED)'
+                    : 'UNLOCKED (OPTIONAL PQC)'}
             </span>
           </div>
           <svg viewBox="0 0 320 56" className="w-full h-14 block">
             <path
               d="M0 28 L42 28 L52 10 L64 46 L76 6 L88 42 L98 28 L152 28 L162 14 L174 44 L186 8 L198 40 L208 28 L262 28 L272 16 L284 40 L294 28 L320 28"
               fill="none"
-              stroke={syncing ? '#f59e0b' : locked ? '#64748b' : '#22d3ee'}
+              stroke={syncing ? '#f59e0b' : keypair ? '#10b981' : locked ? '#64748b' : '#22d3ee'}
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -93,17 +97,26 @@ export function QrcWalletModal({
           </svg>
           <p className="text-[10px] font-mono text-slate-400 leading-relaxed">
             <Lock size={10} className="inline mr-1 text-emerald-400" />
-            Privacy model: Biometric patterns are simulated locally inside this device and never
-            transmitted to any Weaver node. Only the derived authorization hash is exposed.
+            Zero-knowledge custody: Private seeds stay inside browser memory. Every transfer signs a
+            67-chain <strong>Winternitz WOTS+-SHA256</strong> one-time post-quantum proof verified by
+            FastAPI and automatically rotates to a fresh keypair after use.
           </p>
         </div>
 
-        {signature && (
-          <div className="rounded-lg bg-emerald-950/25 border border-emerald-500/35 px-3 py-2 text-[10px] font-mono">
-            <div className="text-emerald-300 font-semibold flex items-center gap-1">
-              <ShieldCheck size={12} /> Local Chamber Signature Active
+        {keypair && (
+          <div className="rounded-lg bg-emerald-950/25 border border-emerald-500/35 px-3 py-2 text-[10px] font-mono space-y-1">
+            <div className="text-emerald-300 font-semibold flex items-center justify-between">
+              <span className="flex items-center gap-1">
+                <ShieldCheck size={12} /> Active WOTS+-SHA256 Public Key
+              </span>
+              <span className="text-[9px] text-cyan-300 uppercase">{keypair.enclaveMode}</span>
             </div>
-            <div className="text-slate-300 break-all mt-0.5">{signature}</div>
+            <div className="text-slate-300 break-all">{keypair.publicKey}</div>
+            {keypair.credentialId && (
+              <div className="text-slate-400 flex items-center gap-1">
+                <KeyRound size={10} /> Passkey ID: {keypair.credentialId}
+              </div>
+            )}
           </div>
         )}
 
@@ -115,7 +128,7 @@ export function QrcWalletModal({
               onChange={(e) => onToggleLock(e.target.checked)}
               className="accent-cyan-400"
             />
-            Require sync lock
+            Enforce PQC signature
           </label>
           <button
             type="button"
@@ -123,7 +136,8 @@ export function QrcWalletModal({
             onClick={() => void handleBioSync()}
             className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-mono font-bold text-xs uppercase tracking-wide flex items-center gap-1.5 disabled:opacity-50"
           >
-            <Fingerprint size={14} /> {syncing ? 'Resonating…' : 'Bio-Sync & Unlock'}
+            {keypair ? <RefreshCw size={13} /> : <Fingerprint size={14} />}
+            {syncing ? 'Deriving…' : keypair ? 'Rotate PQC Key' : 'Bio-Sync & Mint PQC Key'}
           </button>
         </div>
       </div>

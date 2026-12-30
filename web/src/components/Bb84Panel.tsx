@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
-import { Check, Copy, KeyRound, Radio, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { Bb84Session, HubNode } from '../types';
+import { Check, Copy, KeyRound, Radio, Satellite, Server, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { labApi } from '../lib/api';
+import { Bb84Session, EtsiKeyItem, HubNode, TransportMode } from '../types';
 
 interface Bb84PanelProps {
   nodes: HubNode[];
@@ -12,16 +13,23 @@ interface Bb84PanelProps {
     num_qubits: number;
     eve_present: boolean;
     eve_intercept_rate: number;
+    transport_mode: TransportMode;
+    realistic_optics: boolean;
   }) => Promise<void>;
+  onNotify: (msg: string, tone?: 'ok' | 'warn' | 'err' | 'info') => void;
 }
 
-export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
+export function Bb84Panel({ nodes, sessions, busy, onRun, onNotify }: Bb84PanelProps) {
   const [senderId, setSenderId] = useState('delhi');
   const [recipientId, setRecipientId] = useState('zurich');
-  const [numQubits, setNumQubits] = useState(32);
+  const [transportMode, setTransportMode] = useState<TransportMode>('leo_satellite');
+  const [realisticOptics, setRealisticOptics] = useState(true);
+  const [numQubits, setNumQubits] = useState(48);
   const [evePresent, setEvePresent] = useState(false);
   const [eveRate, setEveRate] = useState(1.0);
   const [copied, setCopied] = useState(false);
+  const [etsiKey, setEtsiKey] = useState<EtsiKeyItem | null>(null);
+  const [etsiLoading, setEtsiLoading] = useState(false);
 
   const latest = sessions[0] ?? null;
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -34,7 +42,24 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
       num_qubits: numQubits,
       eve_present: evePresent,
       eve_intercept_rate: eveRate,
+      transport_mode: transportMode,
+      realistic_optics: realisticOptics,
     });
+  };
+
+  const handleEtsiPull = async () => {
+    setEtsiLoading(true);
+    try {
+      const res = await labApi.etsiEncKeys(senderId, recipientId, 1, transportMode);
+      if (res.keys[0]) {
+        setEtsiKey(res.keys[0]);
+        onNotify(`ETSI GS QKD 014 issued 256-bit key (${res.keys[0].key_ID.slice(0, 8)}…).`, 'ok');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'ETSI QKD 014 request failed.', 'err');
+    } finally {
+      setEtsiLoading(false);
+    }
   };
 
   return (
@@ -42,14 +67,14 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
       <form onSubmit={submit} className="rounded-xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-1.5">
-            <KeyRound size={14} /> BB84 Quantum Key Exchange
+            <KeyRound size={14} /> BB84 & ETSI QKD 014 KMS
           </h2>
           <span className="text-[9px] font-mono text-slate-400">Shor-Preskill limit: 11.0%</span>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <label className="text-[10px] font-mono text-slate-400 flex flex-col gap-1">
-            Alice (Sender)
+            Master SAE (Alice)
             <select
               value={senderId}
               onChange={(e) => {
@@ -64,13 +89,13 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
             >
               {nodes.map((n) => (
                 <option key={n.id} value={n.id}>
-                  {n.city}
+                  {n.city} (sae-{n.id})
                 </option>
               ))}
             </select>
           </label>
           <label className="text-[10px] font-mono text-slate-400 flex flex-col gap-1">
-            Bob (Receiver)
+            Slave SAE (Bob)
             <select
               value={recipientId}
               onChange={(e) => setRecipientId(e.target.value)}
@@ -80,38 +105,75 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
                 .filter((n) => n.id !== senderId)
                 .map((n) => (
                   <option key={n.id} value={n.id}>
-                    {n.city}
+                    {n.city} (sae-{n.id})
                   </option>
                 ))}
             </select>
           </label>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 items-center">
+        <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+          {(
+            [
+              ['direct_fiber', 'Direct Fiber'],
+              ['repeater_mesh', 'BSM Repeaters'],
+              ['leo_satellite', 'LEO Satellite'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTransportMode(id)}
+              className={`py-1.5 px-2 rounded-lg border transition-colors flex items-center justify-center gap-1 ${
+                transportMode === id
+                  ? id === 'leo_satellite'
+                    ? 'bg-purple-500/20 border-purple-400/50 text-purple-200 font-semibold'
+                    : 'bg-sky-500/15 border-sky-400/50 text-sky-200 font-semibold'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {id === 'leo_satellite' && <Satellite size={11} />}
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 items-center">
           <label className="text-[10px] font-mono text-slate-400 flex flex-col gap-1">
-            Qubits: <strong className="text-sky-300">{numQubits}</strong>
+            Pulses: <strong className="text-sky-300">{numQubits}</strong>
             <input
               type="range"
               min="16"
-              max="64"
-              step="8"
+              max="96"
+              step="16"
               value={numQubits}
               onChange={(e) => setNumQubits(Number(e.target.value))}
               className="accent-sky-400"
             />
           </label>
 
-          <label className="flex items-center gap-2 text-[11px] font-mono cursor-pointer px-2.5 py-2 rounded-lg border border-slate-700 bg-slate-950">
-            <input
-              type="checkbox"
-              checked={evePresent}
-              onChange={(e) => setEvePresent(e.target.checked)}
-              className="accent-rose-500"
-            />
-            <span className={evePresent ? 'text-rose-300 font-semibold' : 'text-slate-300'}>
-              Enable Eve (Intercept)
-            </span>
-          </label>
+          <div className="flex flex-col gap-1.5">
+            <label className="flex items-center gap-2 text-[10px] font-mono cursor-pointer text-slate-300">
+              <input
+                type="checkbox"
+                checked={realisticOptics}
+                onChange={(e) => setRealisticOptics(e.target.checked)}
+                className="accent-cyan-400"
+              />
+              <span>Realistic optical QBER</span>
+            </label>
+            <label className="flex items-center gap-2 text-[10px] font-mono cursor-pointer">
+              <input
+                type="checkbox"
+                checked={evePresent}
+                onChange={(e) => setEvePresent(e.target.checked)}
+                className="accent-rose-500"
+              />
+              <span className={evePresent ? 'text-rose-300 font-semibold' : 'text-slate-300'}>
+                Enable Eve Attack
+              </span>
+            </label>
+          </div>
         </div>
 
         {evePresent && (
@@ -134,9 +196,35 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
           disabled={busy}
           className="w-full py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-mono font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
-          <Radio size={13} /> Run BB84 Exchange
+          <Radio size={13} /> Distill BB84 Session Key
         </button>
       </form>
+
+      {/* Enterprise ETSI GS QKD 014 Live REST Tester */}
+      <div className="rounded-xl bg-slate-900/60 border border-cyan-500/25 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10.5px] font-mono font-semibold text-cyan-200 flex items-center gap-1.5">
+            <Server size={12} className="text-cyan-400" /> ETSI GS QKD 014 Enterprise KMS API
+          </div>
+          <button
+            type="button"
+            disabled={busy || etsiLoading}
+            onClick={() => void handleEtsiPull()}
+            className="px-2.5 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-100 text-[10px] font-mono disabled:opacity-50"
+          >
+            {etsiLoading ? 'Drawing…' : 'POST /enc_keys'}
+          </button>
+        </div>
+        <div className="text-[9.5px] font-mono text-slate-400 truncate">
+          Endpoint: /api/v1/keys/sae-{recipientId}/enc_keys?master_sae_id=sae-{senderId}
+        </div>
+        {etsiKey && (
+          <div className="rounded-lg bg-[#050810] border border-slate-800 p-2 text-[9.5px] font-mono space-y-0.5">
+            <div className="text-emerald-300">key_ID: {etsiKey.key_ID}</div>
+            <div className="text-slate-300 truncate">key (256b base64): {etsiKey.key}</div>
+          </div>
+        )}
+      </div>
 
       {latest && (
         <div
@@ -150,7 +238,7 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
             <div className="flex items-center gap-1.5 text-xs font-mono font-semibold">
               {latest.status === 'secure' ? (
                 <span className="text-emerald-300 flex items-center gap-1.5">
-                  <ShieldCheck size={15} /> Channel Secure — Key Accepted
+                  <ShieldCheck size={15} /> {latest.consumed ? 'Key Consumed (OTP)' : 'Key Ready in Pool'}
                 </span>
               ) : (
                 <span className="text-rose-300 flex items-center gap-1.5">
@@ -159,11 +247,10 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
               )}
             </div>
             <span className="text-[10px] font-mono text-slate-400">
-              {byId.get(latest.sender_id)?.city} ↔ {byId.get(latest.recipient_id)?.city}
+              {byId.get(latest.sender_id)?.city} ↔ {byId.get(latest.recipient_id)?.city} · {latest.link_loss_db} dB
             </span>
           </div>
 
-          {/* QBER Gauge */}
           <div className="space-y-1">
             <div className="flex justify-between text-[10px] font-mono tabular-nums">
               <span className="text-slate-300">
@@ -186,10 +273,9 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
 
           {latest.key_fingerprint && (
             <div className="space-y-2">
-              {/* Devetak-Winter key distillation funnel */}
               <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px] tabular-nums">
                 <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
-                  <div className="text-[8.5px] text-slate-500">RAW QUBITS</div>
+                  <div className="text-[8.5px] text-slate-500">RAW PULSES</div>
                   <div className="text-slate-200 font-bold">{latest.num_qubits}</div>
                 </div>
                 <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
@@ -212,7 +298,9 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
                 title="Click to copy sifted key fingerprint"
               >
                 <div className="min-w-0">
-                  <div className="text-slate-400">Sifted Key SHA-256 Fingerprint</div>
+                  <div className="text-slate-400">
+                    SHA-256 Key Fingerprint ({latest.transport_mode.replace('_', ' ')})
+                  </div>
                   <div className="text-emerald-300 break-all mt-0.5">{latest.key_fingerprint}</div>
                 </div>
                 {copied ? (
@@ -224,7 +312,6 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
             </div>
           )}
 
-          {/* Soap Bubble Observer Effect visual when Eve compromises the link */}
           {latest.status === 'compromised' && (
             <div className="rounded-lg bg-[#050810] border border-rose-500/35 p-2.5 flex items-center gap-3">
               <svg viewBox="0 0 110 48" className="w-24 shrink-0" role="img" aria-label="Soap bubble observer effect">
@@ -235,12 +322,11 @@ export function Bb84Panel({ nodes, sessions, busy, onRun }: Bb84PanelProps) {
                 <path d="M51 16 L59 32 M59 16 L51 32" stroke="#fda4af" strokeWidth="2" />
               </svg>
               <div className="text-[10px] font-mono text-rose-200/90 leading-snug">
-                <strong>Soap Bubble Effect:</strong> Eve’s probe popped the coherent state, spiking QBER above 11%. Key discarded automatically.
+                <strong>No-Cloning / Disturbance Detection:</strong> Eve’s measurement elevated QBER above 11.0%. Session aborted prior to key consumption.
               </div>
             </div>
           )}
 
-          {/* Photon basis comparison strip */}
           <div className="space-y-1">
             <div className="text-[10px] font-mono text-slate-400">
               Pulse Basis Sifting (first 24 qubits · green=match, red=error)

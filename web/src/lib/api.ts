@@ -2,18 +2,40 @@ import {
   Bb84Session,
   ChainAuditResponse,
   ChshResult,
+  EtsiKeyContainerResponse,
+  EtsiStatusResponse,
   LabSnapshot,
   MeasurementMode,
   MerkleProofResponse,
   QuantumCovenant,
   TamperSimulationResponse,
+  TransportMode,
   WsPayload,
 } from '../types';
 
+export function getActiveWorkspaceId(): string {
+  if (typeof window === 'undefined') return 'default';
+  const raw = new URLSearchParams(window.location.search).get('ws')?.trim();
+  if (!raw || !/^[a-zA-Z0-9_-]{2,32}$/.test(raw)) return 'default';
+  return raw;
+}
+
+export function withWorkspaceQuery(path: string): string {
+  const ws = getActiveWorkspaceId();
+  if (ws === 'default') return path;
+  const sep = path.includes('?') ? '&' : '?';
+  return `${path}${sep}workspace=${encodeURIComponent(ws)}`;
+}
+
 async function http<T>(url: string, init?: RequestInit): Promise<T> {
+  const ws = getActiveWorkspaceId();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(ws !== 'default' ? { 'X-QEL-Workspace': ws } : {}),
+  };
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers: { ...headers, ...(init?.headers ?? {}) },
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -38,9 +60,13 @@ export const labApi = {
     asset_id?: string | null;
     qkd_session_id?: string | null;
     use_repeaters?: boolean;
+    transport_mode?: TransportMode;
     auto_mine: boolean;
+    pqc_public_key?: string | null;
+    pqc_message?: string | null;
+    pqc_signature?: string[] | null;
   }) =>
-    http<{ channel: { channel_id: string }; message: string }>('/api/channels', {
+    http<{ channel: { channel_id: string; pqc_sig_verified: boolean }; message: string }>('/api/channels', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -66,17 +92,32 @@ export const labApi = {
     num_qubits: number;
     eve_present: boolean;
     eve_intercept_rate: number;
+    transport_mode?: TransportMode;
+    realistic_optics?: boolean;
   }) =>
     http<Bb84Session>('/api/bb84', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  etsiStatus: (masterSaeId: string, slaveSaeId: string) =>
+    http<EtsiStatusResponse>(
+      `/api/v1/keys/sae-${encodeURIComponent(slaveSaeId)}/status?master_sae_id=sae-${encodeURIComponent(masterSaeId)}`
+    ),
+  etsiEncKeys: (masterSaeId: string, slaveSaeId: string, number = 1, transport_mode: TransportMode = 'leo_satellite') =>
+    http<EtsiKeyContainerResponse>(
+      `/api/v1/keys/sae-${encodeURIComponent(slaveSaeId)}/enc_keys?master_sae_id=sae-${encodeURIComponent(masterSaeId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ number, size: 256, transport_mode }),
+      }
+    ),
   runChsh: (payload: {
     sender_id: string;
     recipient_id: string;
     theta_deg: number;
     shots_per_setting: number;
     use_repeaters: boolean;
+    transport_mode?: TransportMode;
     manual_noise_p?: number | null;
   }) =>
     http<ChshResult>('/api/chsh', {
@@ -136,7 +177,8 @@ export function connectLabSocket(
   const open = () => {
     if (closed) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    const wsPath = withWorkspaceQuery('/ws');
+    ws = new WebSocket(`${proto}//${window.location.host}${wsPath}`);
     ws.onopen = () => !closed && onStatus(true);
     ws.onmessage = (e) => {
       if (closed) return;

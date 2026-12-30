@@ -1,163 +1,74 @@
-# REST & WebSocket API Reference
+# REST, ETSI GS QKD 014 & WebSocket API Reference
 
-Base URL: `http://127.0.0.1:8000` (interactive OpenAPI UI available at `/docs`).
+Base URL: `http://127.0.0.1:8000` (interactive OpenAPI UI at `/docs`).
+
+## Multi-Tenant Workspace Isolation
+
+Pass header `X-QEL-Workspace: <sandbox-id>` (or query `?workspace=<sandbox-id>`, `2–32` alphanumeric/`-`/`_` chars) on any REST request or `/ws?workspace=<sandbox-id>` WebSocket connection to operate inside an isolated SQLite + broadcast room sandbox. Omitting the header uses the `"default"` workspace.
 
 ---
 
-## Health & State
+## ETSI GS QKD 014 Key Delivery API
 
-### `GET /api/health`
-Returns server status, version, and configured PoW difficulty.
+Standardized REST endpoints enabling enterprise routers, KMS clients, and applications to consume 256-bit quantum-distilled keys between Secure Application Entities (`sae-delhi`, `sae-zurich`, `sae-san-francisco`, `sae-tokyo`, or custom hubs).
+
+### `GET /api/v1/keys/{slave_sae_id}/status?master_sae_id=sae-delhi`
+Returns key pool metadata (`source_KME_ID`, `target_KME_ID`, `key_size: 256`, `stored_key_count`).
+
+### `POST /api/v1/keys/{slave_sae_id}/enc_keys?master_sae_id=sae-delhi`
+Draws `number` (`1–8`) unconsumed 256-bit base64 keys (automatically distilling fresh 64-qubit BB84 sessions over `transport_mode` when the pool is empty) and marks them consumed.
 
 ```bash
-curl http://127.0.0.1:8000/api/health
+curl -X POST "http://127.0.0.1:8000/api/v1/keys/sae-zurich/enc_keys?master_sae_id=sae-delhi" \
+  -H "Content-Type: application/json" \
+  -d '{"number": 1, "size": 256, "transport_mode": "leo_satellite"}'
 ```
 
-```json
-{"status": "ok", "version": "3.0.0", "pow_difficulty": 2}
-```
-
-### `GET /api/snapshot`
-Returns the full `LabSnapshot` (`nodes`, `assets`, `channels`, `blocks`, `pending_txs`, `bb84_sessions`, `chsh_runs`, `links`, `events`, `metrics`).
-
-### `GET /api/export`
-Downloads a complete, timestamped JSON lab report (`qel-lab-report.json`, schema `qel-lab-report/v1`) including the chain integrity audit and full snapshot.
-
-### `GET /api/export/chsh.csv`
-Downloads empirical CHSH Bell-inequality experiment history as CSV (`qel-chsh-runs.csv`).
-
-### `GET /api/export/bb84.csv`
-Downloads BB84 QKD session history (including `final_secret_bits` and `qber`) as CSV (`qel-bb84-sessions.csv`).
-
-### `POST /api/reset`
-Resets SQLite state back to genesis (4 core hubs, 3 anchored assets, empty Block #1) and broadcasts `reset` on `/ws`.
+### `POST /api/v1/keys/{master_sae_id}/dec_keys?slave_sae_id=sae-zurich`
+Retrieves matching 256-bit base64 decryption keys by `key_ID` for the authorized peer SAE (`403` if an unauthorized SAE requests another link's key).
 
 ---
 
-## Quantum Channels
+## Post-Quantum Cryptography (WOTS+-SHA256)
+
+### `POST /api/pqc/keygen`
+Generates a fresh 67-chain Winternitz `WOTS+-SHA256` keypair (`secret_seed`, `pub_seed`, `public_key`).
+
+### `POST /api/pqc/verify`
+Verifies a 67-element `WOTS+-SHA256` signature array against `message` and `public_key`.
+
+---
+
+## Health, Snapshots & Reproducible Exports
+
+- `GET /api/health` — Server status, version (`3.2.0`), PoW difficulty, and supported cryptographic standards.
+- `GET /api/snapshot` — Full `LabSnapshot` including `workspace_id`, `nodes` (with `locked_balance`), `channels`, `blocks`, `bb84_sessions`, `chsh_runs`, `covenants`, `links` (fiber, repeater & LEO satellite metrics), `tokenomics`, `events`, and `metrics`.
+- `GET /api/export` — Reproducible JSON audit + snapshot bundle (`qel-lab-report.json`).
+- `GET /api/export/chsh.csv` & `GET /api/export/bb84.csv` — Empirical CSV telemetry exports.
+- `POST /api/reset` — Resets the active workspace to genesis state.
+
+---
+
+## Quantum Channels & Atomic Escrow
 
 ### `POST /api/channels` — `201 Created`
-Creates a tunable Bell-state transfer channel (primary `+amount` and conjugate `-amount` legs). Automatically computes link distance and Werner noise `p`.
+Prepares an entangled transfer channel, atomically locks `amount` in sender `locked_balance`, optionally verifies a `WOTS+-SHA256` post-quantum signature (`pqc_public_key`, `pqc_message`, `pqc_signature`), and optionally consumes an endpoint-matched `qkd_session_id` to attach an `HMAC-SHA256` `qkd_auth_tag`.
 
-```bash
-curl -X POST http://127.0.0.1:8000/api/channels \
-  -H "Content-Type: application/json" \
-  -d '{
-    "sender_id": "delhi",
-    "recipient_id": "zurich",
-    "amount": 50,
-    "theta_deg": 90,
-    "asset_id": null,
-    "qkd_session_id": null,
-    "use_repeaters": true,
-    "auto_mine": true
-  }'
-```
-
-Errors: `400` (same hub, invalid amount, insufficient balance, compromised QKD key), `404` (unknown hub/asset/QKD session).
+- `transport_mode`: `"direct_fiber"` | `"repeater_mesh"` | `"leo_satellite"`
+- Errors: `400` (insufficient available balance, mismatched BB84 hubs), `401` (invalid PQC signature), `404` (unknown hub/asset/session), `409` (replayed/consumed QKD key).
 
 ### `POST /api/channels/measure` — `200 OK`
-Collapses a `superposed` channel via Born rule (`"born"`) or deterministic basis (`"force_00"` | `"force_11"`).
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/channels/measure \
-  -H "Content-Type: application/json" \
-  -d '{"channel_id": "<id>", "mode": "born"}'
-```
-
-Errors: `404` (not found), `409` (already collapsed).
+Collapses a `superposed` channel using its stored link `depolarizing_p` (`"born"`, `"force_00"`, or `"force_11"`) and settles or unlocks sender escrow.
 
 ### `POST /api/channels/intercept` — `200 OK`
-Simulates Eve disturbing a channel or an in-flight asset transfer. Voids both legs and keeps any asset anchored at the sender.
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/channels/intercept \
-  -H "Content-Type: application/json" \
-  -d '{"channel_id": "<id>", "attacker": "EVE_INTERCEPT_RESEND"}'
-```
+Simulates Eve disturbing an active channel, unlocking sender escrow and keeping assets anchored safely.
 
 ---
 
-## BB84 QKD & CHSH Bell Lab
+## BB84 QKD, CHSH Certifier, Covenants & Merkle Ledger
 
-### `POST /api/bb84` — `201 Created`
-Runs a BB84 key-exchange round (`num_qubits`: `16`–`64`, `eve_intercept_rate`: `0.0`–`1.0`).
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/bb84 \
-  -H "Content-Type: application/json" \
-  -d '{
-    "sender_id": "tokyo",
-    "recipient_id": "san-francisco",
-    "num_qubits": 48,
-    "eve_present": true,
-    "eve_intercept_rate": 1.0
-  }'
-```
-
-### `POST /api/chsh` — `201 Created`
-Runs an empirical Horodecki CHSH Bell-inequality test (`shots_per_setting`: `50`–`5000`, optional `manual_noise_p`: `0.0`–`0.95`).
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/chsh \
-  -H "Content-Type: application/json" \
-  -d '{
-    "sender_id": "delhi",
-    "recipient_id": "san-francisco",
-    "theta_deg": 90,
-    "shots_per_setting": 600,
-    "use_repeaters": true
-  }'
-```
-
----
-
-## Ledger, Merkle Proofs & Audits
-
-### `POST /api/blocks/mine` — `200 OK`
-Mines all pending transactions into a new Merkle + SHA-256 PoW block. Returns `400` if mempool is empty.
-
-### `GET /api/chain/audit` — `200 OK`
-Verifies every block's index sequence, `previous_hash` chain link, recomputed `merkle_root`, `block_hash`, and PoW difficulty target.
-
-### `GET /api/chain/proof/{tx_id}` — `200 OK`
-Generates and verifies the binary Merkle inclusion proof for a mined transaction leg.
-
-### `POST /api/chain/tamper-test?block_index=<optional>` — `200 OK`
-Non-destructively mutates a cloned transaction amount (`+9999 Q`) in the specified (or latest) mined block and reports Merkle root / block hash divergence.
-
----
-
-## Network Topology
-
-### `GET /api/network/links` — `200 OK`
-Returns pairwise great-circle distances (`distance_km`), direct vs repeater Werner noise (`p`), and max Bell $S$ across all active hubs.
-
-### `POST /api/nodes` — `201 Created`
-Adds a custom hub (max 12 hubs). Body: `city`, `operator`, `lat` (`-85..85`), `lon` (`-180..180`), optional `balance` (`1000.0`), `role`.
-
-### `DELETE /api/nodes/{node_id}` — `200 OK`
-Removes an unused custom hub. Core hubs (`delhi`, `zurich`, `san-francisco`, `tokyo`) and hubs anchoring assets or referenced by channel history cannot be removed (`400`).
-
----
-
-## WebSocket Stream (`/ws`)
-
-Connect to `ws://127.0.0.1:8000/ws`.
-
-On connect, the server sends an initial payload:
-```json
-{"type": "snapshot", "snapshot": { "...": "LabSnapshot" }}
-```
-
-Subsequent events broadcast automatically to all connected clients with the updated `snapshot`:
-- `channel_created`
-- `channel_measured`
-- `intercept`
-- `block_mined`
-- `bb84_completed`
-- `chsh_completed`
-- `tamper_test`
-- `node_added`
-- `node_removed`
-- `reset`
+- `POST /api/bb84` — Runs a `16–128` pulse BB84 exchange over `direct_fiber`, `repeater_mesh`, or `leo_satellite` with optional `realistic_optics` and `eve_present`.
+- `POST /api/chsh` — Runs empirical Horodecki CHSH Bell certification across `direct_fiber`, `repeater_mesh`, or `leo_satellite`.
+- `POST /api/covenants` & `POST /api/covenants/resolve` — Creates bilateral-escrowed parametric Quantum Covenants and collapses them against oracle readings.
+- `POST /api/blocks/mine`, `GET /api/chain/audit`, `GET /api/chain/proof/{tx_id}`, `POST /api/chain/tamper-test` — Mines pending leaves, audits chain hashes, generates binary Merkle proofs, and runs non-destructive `+9999 CHY` tamper detection.
+- `GET /api/network/links`, `POST /api/nodes`, `DELETE /api/nodes/{node_id}` — Inspects pairwise link budgets and manages up to 12 global hubs.

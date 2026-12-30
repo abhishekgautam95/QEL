@@ -8,6 +8,7 @@ import {
   CloudRain,
   Fingerprint,
   FlaskConical,
+  GitBranch,
   HelpCircle,
   KeyRound,
   Layers,
@@ -18,7 +19,8 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { connectLabSocket, labApi } from './lib/api';
+import { connectLabSocket, getActiveWorkspaceId, labApi } from './lib/api';
+import { pqcGenerateKeypair, pqcSignTransferIntent } from './lib/pqc';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { Bb84Panel } from './components/Bb84Panel';
 import { ChannelsPanel } from './components/ChannelsPanel';
@@ -29,7 +31,7 @@ import { GlobeLab } from './components/GlobeLab';
 import { LedgerPanel } from './components/LedgerPanel';
 import { QrcWalletModal } from './components/QrcWalletModal';
 import { WhitepaperModal } from './components/WhitepaperModal';
-import { ChainAuditResponse, LabSnapshot, MeasurementMode } from './types';
+import { ChainAuditResponse, LabSnapshot, MeasurementMode, PqcWalletKeypair } from './types';
 
 type Tab = 'channels' | 'covenants' | 'chsh' | 'bb84' | 'ledger' | 'stats' | 'log';
 
@@ -42,7 +44,7 @@ export default function App() {
   const [paperOpen, setPaperOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [qrcLocked, setQrcLocked] = useState(false);
-  const [qrcSig, setQrcSig] = useState<string | null>(null);
+  const [pqcKeypair, setPqcKeypair] = useState<PqcWalletKeypair | null>(null);
   const [scenariosOpen, setScenariosOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [audit, setAudit] = useState<ChainAuditResponse | null>(null);
@@ -51,6 +53,7 @@ export default function App() {
   const [pulseKey, setPulseKey] = useState<{ id: number; tone: 'quantum' | 'ok' | 'warn' | 'eve' } | null>(null);
   const seq = useRef(0);
   const menuRef = useRef<HTMLDivElement>(null);
+  const activeWs = getActiveWorkspaceId();
 
   const notify = (text: string, tone: 'ok' | 'warn' | 'err' | 'info' = 'info') => setToast({ text, tone });
   const pulse = (tone: 'quantum' | 'ok' | 'warn' | 'eve') => {
@@ -60,11 +63,10 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 4200);
+    const t = window.setTimeout(() => setToast(null), 4400);
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Keyboard shortcuts (1-6 tabs, E Eve mode, Esc close/deselect)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -89,7 +91,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Close scenarios popover on outside click
   useEffect(() => {
     if (!scenariosOpen) return;
     const onClick = (e: MouseEvent) => {
@@ -105,7 +106,7 @@ export default function App() {
     labApi
       .snapshot()
       .then(setSnap)
-      .catch(() => notify('Cannot reach QEL Lab server on :8000.', 'err'));
+      .catch(() => notify('Cannot reach QEL Control Plane on :8000.', 'err'));
 
     return connectLabSocket(
       (msg) => {
@@ -114,7 +115,8 @@ export default function App() {
         else if (msg.type === 'channel_measured') pulse(msg.state === 'confirmed' ? 'ok' : 'warn');
         else if (msg.type === 'bb84_completed') pulse(msg.status === 'secure' ? 'ok' : 'eve');
         else if (msg.type === 'chsh_completed') pulse(msg.bell_violated ? 'ok' : 'warn');
-        else if (msg.type === 'channel_created' || msg.type === 'block_mined') pulse('quantum');
+        else if (msg.type === 'channel_created' || msg.type === 'block_mined' || msg.type === 'etsi_keys_issued')
+          pulse('quantum');
       },
       setOnline
     );
@@ -131,12 +133,48 @@ export default function App() {
     }
   };
 
+  const forkPrivateSandbox = () => {
+    const id = `sbx-${Math.random().toString(36).slice(2, 8)}`;
+    const url = new URL(window.location.href);
+    url.searchParams.set('ws', id);
+    window.location.href = url.toString();
+  };
+
   const runScenario = async (
-    kind: 'priya_ravi' | 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit'
+    kind: 'leo_pqc_settlement' | 'priya_ravi' | 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit'
   ) => {
     setScenariosOpen(false);
     await wrap(async () => {
-      if (kind === 'priya_ravi') {
+      if (kind === 'leo_pqc_settlement') {
+        const kp = pqcKeypair ?? (await pqcGenerateKeypair('webcrypto-local'));
+        const qkd = await labApi.runBb84({
+          sender_id: 'delhi',
+          recipient_id: 'san-francisco',
+          num_qubits: 64,
+          eve_present: false,
+          eve_intercept_rate: 0,
+          transport_mode: 'leo_satellite',
+          realistic_optics: true,
+        });
+        const signed = await pqcSignTransferIntent('delhi', 'san-francisco', 55, kp);
+        const res = await labApi.createChannel({
+          sender_id: 'delhi',
+          recipient_id: 'san-francisco',
+          amount: 55,
+          theta_deg: 90,
+          transport_mode: 'leo_satellite',
+          qkd_session_id: qkd.status === 'secure' ? qkd.session_id : null,
+          auto_mine: true,
+          pqc_public_key: signed.publicKey,
+          pqc_message: signed.message,
+          pqc_signature: signed.signature,
+        });
+        // Rotate WOTS+ one-time keypair after signing
+        setPqcKeypair(await pqcGenerateKeypair(kp.enclaveMode, kp.credentialId));
+        await labApi.measureChannel(res.channel.channel_id, 'force_00');
+        setTab('channels');
+        notify('Flagship Demo: LEO 550 km FSO + BB84 HMAC + WOTS+-SHA256 PQC settled Delhi → SF!', 'ok');
+      } else if (kind === 'priya_ravi') {
         if (!snap?.nodes.some((n) => n.id === 'new-york')) {
           await labApi.addNode({
             city: 'New York',
@@ -151,19 +189,21 @@ export default function App() {
           recipient_id: 'new-york',
           amount: 10,
           theta_deg: 90,
-          use_repeaters: true,
+          transport_mode: 'leo_satellite',
           auto_mine: true,
         });
         await labApi.measureChannel(res.channel.channel_id, 'force_00');
         setTab('channels');
-        notify('Whitepaper scenario: Priya (Delhi) → Ravi (New York), 10 CHY reassigned!', 'ok');
+        notify('Priya (Delhi) → Ravi (New York): 10 CHY settled over LEO Satellite FSO link!', 'ok');
       } else if (kind === 'bell_transfer') {
         const qkd = await labApi.runBb84({
           sender_id: 'delhi',
           recipient_id: 'zurich',
-          num_qubits: 32,
+          num_qubits: 48,
           eve_present: false,
           eve_intercept_rate: 0,
+          transport_mode: 'repeater_mesh',
+          realistic_optics: true,
         });
         const res = await labApi.createChannel({
           sender_id: 'delhi',
@@ -171,12 +211,12 @@ export default function App() {
           amount: 50,
           theta_deg: 90,
           qkd_session_id: qkd.status === 'secure' ? qkd.session_id : null,
-          use_repeaters: true,
+          transport_mode: 'repeater_mesh',
           auto_mine: true,
         });
         await labApi.measureChannel(res.channel.channel_id, 'born');
         setTab('channels');
-        notify('Scenario: BB84 → Bell channel → Merkle PoW mine → Born collapse complete!', 'ok');
+        notify('Scenario: BB84 OTP HMAC → Bell channel → Merkle PoW → Born collapse complete!', 'ok');
       } else if (kind === 'eve_bb84') {
         const qkd = await labApi.runBb84({
           sender_id: 'tokyo',
@@ -184,6 +224,8 @@ export default function App() {
           num_qubits: 48,
           eve_present: true,
           eve_intercept_rate: 1.0,
+          transport_mode: 'direct_fiber',
+          realistic_optics: true,
         });
         setTab('bb84');
         notify(
@@ -197,17 +239,19 @@ export default function App() {
           theta_deg: 90,
           shots_per_setting: 600,
           use_repeaters: false,
+          transport_mode: 'direct_fiber',
         });
-        const r = await labApi.runChsh({
+        const sat = await labApi.runChsh({
           sender_id: 'delhi',
           recipient_id: 'san-francisco',
           theta_deg: 90,
           shots_per_setting: 600,
-          use_repeaters: true,
+          use_repeaters: false,
+          transport_mode: 'leo_satellite',
         });
         setTab('chsh');
         notify(
-          `Delhi↔SF CHSH: direct S=${d.s_exp.toFixed(2)} vs repeaters S=${r.s_exp.toFixed(2)}!`,
+          `Delhi↔SF (12,350 km): Direct Fiber S=${d.s_exp.toFixed(2)} vs LEO Satellite S=${sat.s_exp.toFixed(2)}!`,
           'ok'
         );
       } else {
@@ -243,6 +287,7 @@ export default function App() {
           amount: 15,
           theta_deg: 60,
           asset_id: assetId,
+          transport_mode: 'leo_satellite',
           auto_mine: true,
         });
         setTab('channels');
@@ -262,13 +307,13 @@ export default function App() {
           </div>
           <div>
             <div className="flex items-center gap-2 leading-none">
-              <h1 className="text-[15px] font-semibold tracking-tight text-white">QEL Lab</h1>
+              <h1 className="text-[15px] font-semibold tracking-tight text-white">QEL Control Plane</h1>
               <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-400/25 font-mono text-[9.5px] font-medium text-cyan-300">
-                v3.1
+                v3.2
               </span>
             </div>
             <p className="text-[10px] font-mono text-slate-400 mt-1">
-              Bell-State · CHSH · BB84 QKD · Merkle PoW Ledger
+              3D Quantum Twin · ETSI QKD 014 · WOTS+ PQC · Merkle Settlement
             </p>
           </div>
         </div>
@@ -288,6 +333,15 @@ export default function App() {
             />
             {online ? 'LIVE' : 'OFFLINE'}
           </span>
+          <button
+            type="button"
+            onClick={forkPrivateSandbox}
+            title="Fork an isolated multi-tenant sandbox workspace URL (?ws=...)"
+            className="glass-pill px-2.5 py-1 rounded-full text-slate-200 hover:border-cyan-400/50 hover:text-cyan-200 flex items-center gap-1.5 transition-colors"
+          >
+            <GitBranch size={11} className="text-cyan-400" />
+            <span>{activeWs === 'default' ? 'Fork Sandbox' : activeWs}</span>
+          </button>
           {m && (
             <>
               <span className="glass-pill px-2.5 py-1 rounded-full text-slate-200 flex items-center gap-1.5 tabular-nums">
@@ -298,10 +352,11 @@ export default function App() {
                 )}
                 <span className="text-slate-400">Blk</span> {m.chain_length}
               </span>
-              <span className="hidden md:inline-flex glass-pill px-2.5 py-1 rounded-full text-amber-200 tabular-nums items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                {m.superposed_channels} superposed
-              </span>
+              {m.pqc_verified_channels > 0 && (
+                <span className="hidden md:inline-flex px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 tabular-nums">
+                  {m.pqc_verified_channels} PQC
+                </span>
+              )}
               {m.intercepted_channels + m.bb84_compromised > 0 && (
                 <span className="hidden md:inline-flex px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-200 tabular-nums">
                   {m.intercepted_channels + m.bb84_compromised} Eve alert
@@ -325,15 +380,21 @@ export default function App() {
               <ChevronDown size={12} className={`transition-transform ${scenariosOpen ? 'rotate-180' : ''}`} />
             </button>
             {scenariosOpen && (
-              <div className="absolute right-0 mt-2 w-72 rounded-xl glass-panel border-slate-700/80 z-40 p-1.5 space-y-0.5 text-left animate-panel">
+              <div className="absolute right-0 mt-2 w-76 rounded-xl glass-panel border-slate-700/80 z-40 p-1.5 space-y-0.5 text-left animate-panel">
                 <div className="px-2.5 py-1 text-[9.5px] font-mono uppercase tracking-wider text-slate-500">
-                  Guided Experiments
+                  Guided Enterprise & Physics Scenarios
                 </div>
                 {[
-                  ['priya_ravi', 'Priya → Ravi (10 CHY)', 'Delhi → New York whitepaper demo', 'text-sky-300'],
-                  ['bell_transfer', 'Secure Bell Transfer', 'BB84 → Bell channel → PoW → Born', 'text-cyan-300'],
-                  ['eve_bb84', 'Eve Intercept Attack', 'Tokyo ↔ SF BB84 with Eve enabled', 'text-rose-300'],
-                  ['repeater_compare', 'Direct vs Repeater CHSH', 'Delhi ↔ SF multi-hop swap test', 'text-emerald-300'],
+                  [
+                    'leo_pqc_settlement',
+                    'LEO Satellite + WOTS+ PQC Settlement',
+                    '550 km FSO + BB84 HMAC + 67-chain PQC sig',
+                    'text-purple-300',
+                  ],
+                  ['repeater_compare', 'Fiber vs LEO Satellite CHSH', 'Delhi ↔ SF 12,350 km Bell certification', 'text-emerald-300'],
+                  ['bell_transfer', 'BSM Mesh QKD-HMAC Transfer', 'BB84 OTP → BSM Mesh → Merkle PoW', 'text-cyan-300'],
+                  ['priya_ravi', 'Priya → Ravi Cross-Border', 'Delhi → New York instant escrow settlement', 'text-sky-300'],
+                  ['eve_bb84', 'Eve Intercept Attack', 'Tokyo ↔ SF BB84 QBER > 11% abort', 'text-rose-300'],
                   ['tamper_audit', 'Merkle Tamper Audit', 'Forged +9999 CHY clone verification', 'text-amber-300'],
                 ].map(([id, title, sub, color]) => (
                   <button
@@ -341,7 +402,13 @@ export default function App() {
                     type="button"
                     onClick={() =>
                       void runScenario(
-                        id as 'priya_ravi' | 'bell_transfer' | 'eve_bb84' | 'repeater_compare' | 'tamper_audit'
+                        id as
+                          | 'leo_pqc_settlement'
+                          | 'priya_ravi'
+                          | 'bell_transfer'
+                          | 'eve_bb84'
+                          | 'repeater_compare'
+                          | 'tamper_audit'
                       )
                     }
                     className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/[0.06] transition-colors"
@@ -356,22 +423,24 @@ export default function App() {
           <button
             type="button"
             onClick={() => setPaperOpen(true)}
-            title="Open QEL Whitepaper Digest"
+            title="Open QEL Whitepaper v2.0 Digest"
             className="glass-pill px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-200 hover:border-cyan-400/50 hover:text-cyan-200 flex items-center gap-1.5 transition-colors"
           >
-            <BookOpen size={12} /> <span className="hidden md:inline">Paper</span>
+            <BookOpen size={12} /> <span className="hidden md:inline">Paper v2</span>
           </button>
           <button
             type="button"
             onClick={() => setQrcOpen(true)}
-            title="Open QRC Bio-Synced Wallet (The Keystone)"
+            title="Open QRC Keystone (WebAuthn + WOTS+-SHA256 Post-Quantum Signer)"
             className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-all ${
-              qrcLocked && !qrcSig
+              qrcLocked && !pqcKeypair
                 ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                : 'glass-pill text-cyan-200 hover:border-cyan-400/50'
+                : pqcKeypair
+                  ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                  : 'glass-pill text-cyan-200 hover:border-cyan-400/50'
             }`}
           >
-            <Fingerprint size={12} /> <span className="hidden sm:inline">QRC</span>
+            <Fingerprint size={12} /> <span className="hidden sm:inline">{pqcKeypair ? 'PQC Armed' : 'QRC'}</span>
           </button>
           <button
             type="button"
@@ -403,12 +472,12 @@ export default function App() {
                 setAudit(null);
                 setSelectedAssetId(null);
                 setEveMode(false);
-                notify('Lab reset to genesis state.', 'info');
+                notify(`Workspace '${activeWs}' reset to genesis state.`, 'info');
               })
             }
             className="glass-pill p-1.5 rounded-lg text-slate-300 hover:text-amber-200 hover:border-amber-400/40 transition-colors disabled:opacity-40"
-            title="Reset Lab"
-            aria-label="Reset Lab"
+            title="Reset Workspace"
+            aria-label="Reset Workspace"
           >
             <RotateCcw size={13} />
           </button>
@@ -423,7 +492,8 @@ export default function App() {
               assets={snap.assets}
               channels={snap.channels}
               activeSwapPath={
-                snap.chsh_runs.find((r) => r.use_repeaters && r.repeater_swaps > 0)?.repeater_path ?? []
+                snap.chsh_runs.find((r) => r.transport_mode !== 'direct_fiber' && r.repeater_path.length >= 2)
+                  ?.repeater_path ?? []
               }
               eveMode={eveMode}
               selectedAssetId={selectedAssetId}
@@ -433,7 +503,7 @@ export default function App() {
             />
           ) : (
             <div className="flex-1 flex items-center justify-center font-mono text-xs text-slate-400 lab-bg">
-              Connecting to QEL Lab server…
+              Connecting to QEL Control Plane…
             </div>
           )}
         </section>
@@ -445,7 +515,7 @@ export default function App() {
                 ['channels', 'Ch', Activity, m?.superposed_channels ?? 0, '1'],
                 ['covenants', 'Cov', CloudRain, m?.superposed_covenants ?? 0, '2'],
                 ['chsh', 'Bell', FlaskConical, 0, '3'],
-                ['bb84', 'BB84', KeyRound, 0, '4'],
+                ['bb84', 'QKD', KeyRound, m?.etsi_available_keys ?? 0, '4'],
                 ['ledger', 'Merkle', Layers, m?.pending_txs ?? 0, '5'],
                 ['stats', 'Stats', BarChart3, 0, '6'],
                 ['log', 'Log', Terminal, 0, '7'],
@@ -482,15 +552,38 @@ export default function App() {
                 bb84Sessions={snap.bb84_sessions}
                 links={snap.links}
                 pendingCount={snap.pending_txs.length}
+                pqcReady={Boolean(pqcKeypair)}
                 busy={busy}
                 onCreate={(payload) =>
                   wrap(async () => {
-                    if (qrcLocked && !qrcSig) {
+                    if (qrcLocked && !pqcKeypair) {
                       setQrcOpen(true);
-                      notify('QRC Wallet locked — bio-sync in The Keystone to authorize CHY transfer.', 'warn');
+                      notify('QRC Keystone locked — mint a WOTS+-SHA256 PQC key to authorize transfers.', 'warn');
                       return;
                     }
-                    const res = await labApi.createChannel(payload);
+                    let pqcFields: {
+                      pqc_public_key?: string;
+                      pqc_message?: string;
+                      pqc_signature?: string[];
+                    } = {};
+                    if (pqcKeypair) {
+                      const signed = await pqcSignTransferIntent(
+                        payload.sender_id,
+                        payload.recipient_id,
+                        payload.amount,
+                        pqcKeypair
+                      );
+                      pqcFields = {
+                        pqc_public_key: signed.publicKey,
+                        pqc_message: signed.message,
+                        pqc_signature: signed.signature,
+                      };
+                      // Strict Winternitz one-time signature hygiene: rotate key immediately
+                      setPqcKeypair(
+                        await pqcGenerateKeypair(pqcKeypair.enclaveMode, pqcKeypair.credentialId)
+                      );
+                    }
+                    const res = await labApi.createChannel({ ...payload, ...pqcFields });
                     notify(res.message, 'ok');
                   })
                 }
@@ -522,7 +615,7 @@ export default function App() {
                 onCreate={(payload) =>
                   wrap(async () => {
                     const cov = await labApi.createCovenant(payload);
-                    notify(`Covenant '${cov.title}' woven into superposition.`, 'ok');
+                    notify(`Covenant '${cov.title}' woven & escrowed into superposition.`, 'ok');
                   })
                 }
                 onResolve={(id, rainfallMm) =>
@@ -555,11 +648,12 @@ export default function App() {
                 nodes={snap.nodes}
                 sessions={snap.bb84_sessions}
                 busy={busy}
+                onNotify={notify}
                 onRun={(payload) =>
                   wrap(async () => {
                     const s = await labApi.runBb84(payload);
                     notify(
-                      `BB84 finished: QBER ${(s.qber * 100).toFixed(1)}% (${s.status.toUpperCase()}).`,
+                      `BB84 (${s.transport_mode.replace('_', ' ')}): QBER ${(s.qber * 100).toFixed(1)}% (${s.status.toUpperCase()}).`,
                       s.status === 'secure' ? 'ok' : 'err'
                     );
                   })
@@ -669,14 +763,18 @@ export default function App() {
       <QrcWalletModal
         open={qrcOpen}
         locked={qrcLocked}
+        keypair={pqcKeypair}
         onClose={() => setQrcOpen(false)}
         onToggleLock={(next) => {
           setQrcLocked(next);
-          if (next) setQrcSig(null);
+          if (next) setPqcKeypair(null);
         }}
-        onUnlock={(sig) => {
-          setQrcSig(sig);
-          notify('QRC Wallet bio-synced locally. Transfers authorized.', 'ok');
+        onUnlock={(kp) => {
+          setPqcKeypair(kp);
+          notify(
+            `Keystone armed (${kp.enclaveMode}): WOTS+-SHA256 PQC key ready for next transfer.`,
+            'ok'
+          );
         }}
       />
       <WhitepaperModal open={paperOpen} onClose={() => setPaperOpen(false)} />
@@ -716,7 +814,7 @@ export default function App() {
               ))}
             </div>
             <p className="text-[10.5px] font-mono text-slate-400 leading-relaxed">
-              Tip: Click an anchored asset on the 3D globe (e.g. <strong>Genesis Key</strong>), then click another Weaver hub to route an entangled transfer — or toggle <strong>Eve</strong> first to simulate observer-effect interception.
+              Tip: Open <strong>QRC</strong> to mint a live <strong>WOTS+-SHA256</strong> post-quantum key, or click <strong>Fork Sandbox</strong> to spin up an isolated shareable workspace URL!
             </p>
           </div>
         </div>

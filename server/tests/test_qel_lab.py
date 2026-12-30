@@ -7,10 +7,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main as server_main
-from app.crypto import compute_merkle_root, generate_merkle_proof, verify_merkle_proof
+from app.crypto import (
+    compute_merkle_root,
+    generate_merkle_proof,
+    pqc_keygen,
+    pqc_sign,
+    pqc_verify,
+    verify_merkle_proof,
+)
 from app.db import LabDB
 from app.engine import LabError, QELLabEngine
 from app.quantum import (
+    compute_leo_satellite_link,
     distance_to_depolarizing_p,
     find_repeater_path,
     haversine_km,
@@ -356,3 +364,170 @@ def test_quantum_covenant_crop_insurance_lifecycle(tmp_path: Path, monkeypatch: 
             assert retained.json()["state"] == "premium_retained"
     finally:
         test_db.close()
+
+
+def test_pqc_wots_sha256_signatures_and_channel_verification(lab: QELLabEngine) -> None:
+    kp = pqc_keygen()
+    msg = "QEL-TRANSFER:delhi:zurich:75.0000:nonce-1"
+    sig = pqc_sign(msg, kp["secret_seed"], kp["pub_seed"])
+    assert len(sig) == 67
+    assert pqc_verify(msg, sig, kp["public_key"]) is True
+    assert pqc_verify("QEL-TRANSFER:delhi:zurich:9999.0000:nonce-1", sig, kp["public_key"]) is False
+
+    ch, _ = lab.create_channel(
+        sender_id="delhi",
+        recipient_id="zurich",
+        amount=75.0,
+        theta_deg=90.0,
+        pqc_public_key=kp["public_key"],
+        pqc_message=msg,
+        pqc_signature=sig,
+        auto_mine=False,
+    )
+    assert ch.pqc_sig_verified is True
+    assert ch.pqc_public_key == kp["public_key"]
+
+    with pytest.raises(LabError) as exc:
+        lab.create_channel(
+            sender_id="delhi",
+            recipient_id="zurich",
+            amount=80.0,
+            theta_deg=90.0,
+            pqc_public_key=kp["public_key"],
+            pqc_message=msg,  # signed for 75.0, not 80.0
+            pqc_signature=sig,
+        )
+    assert exc.value.status_code == 401
+
+
+def test_escrow_prevents_double_spend_and_releases_on_collapse(lab: QELLabEngine) -> None:
+    # Tokyo starts with 1000.0 CHY and 0.0 locked
+    ch1, _ = lab.create_channel("tokyo", "san-francisco", 700.0, theta_deg=90.0, auto_mine=False)
+    nodes = {n.id: n for n in lab.snapshot().nodes}
+    assert nodes["tokyo"].locked_balance == pytest.approx(700.0)
+
+    # Second 400.0 CHY superposed channel must fail (only 300.0 available)
+    with pytest.raises(LabError) as exc:
+        lab.create_channel("tokyo", "san-francisco", 400.0, theta_deg=90.0, auto_mine=False)
+    assert "insufficient available balance" in exc.value.message
+
+    # Voiding releases escrow cleanly
+    lab.measure_channel(ch1.channel_id, mode="force_11")
+    nodes_after = {n.id: n for n in lab.snapshot().nodes}
+    assert nodes_after["tokyo"].locked_balance == pytest.approx(0.0)
+    assert nodes_after["tokyo"].balance == pytest.approx(1000.0)
+
+
+def test_leo_satellite_fso_and_one_time_bb84_hmac(lab: QELLabEngine) -> None:
+    sat = compute_leo_satellite_link(12350.0)
+    assert float(sat["depolarizing_p"]) < 0.15
+
+    chsh_sat = lab.run_chsh(
+        sender_id="delhi",
+        recipient_id="san-francisco",
+        theta_deg=90.0,
+        shots_per_setting=600,
+        transport_mode="leo_satellite",
+    )
+    assert chsh_sat.transport_mode == "leo_satellite"
+    assert chsh_sat.s_theory > 2.4
+    assert chsh_sat.bell_violated is True
+
+    qkd = lab.run_bb84(
+        sender_id="delhi",
+        recipient_id="san-francisco",
+        num_qubits=48,
+        eve_present=False,
+        transport_mode="leo_satellite",
+        realistic_optics=True,
+    )
+    assert qkd.status == "secure"
+    assert qkd.link_loss_db > 0
+
+    # Wrong hub pair rejected
+    with pytest.raises(LabError):
+        lab.create_channel(
+            sender_id="tokyo",
+            recipient_id="zurich",
+            amount=10.0,
+            qkd_session_id=qkd.session_id,
+            auto_mine=False,
+        )
+
+    # Matching hub pair consumes key and attaches HMAC
+    ch, _ = lab.create_channel(
+        sender_id="delhi",
+        recipient_id="san-francisco",
+        amount=25.0,
+        transport_mode="leo_satellite",
+        qkd_session_id=qkd.session_id,
+        auto_mine=False,
+    )
+    assert ch.qkd_auth_tag is not None
+    assert len(ch.qkd_auth_tag) == 32
+    assert ch.depolarizing_p == pytest.approx(float(sat["depolarizing_p"]), abs=1e-3)
+
+    # Reusing consumed one-time QKD key rejected with 409
+    with pytest.raises(LabError) as replay_exc:
+        lab.create_channel(
+            sender_id="delhi",
+            recipient_id="san-francisco",
+            amount=15.0,
+            qkd_session_id=qkd.session_id,
+            auto_mine=False,
+        )
+    assert replay_exc.value.status_code == 409
+
+
+def test_etsi_qkd_014_and_multi_workspace_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_db = LabDB(tmp_path / "etsi_default.db")
+    test_engine = QELLabEngine(db=test_db, pow_difficulty=2, workspace_id="default")
+    monkeypatch.setattr(server_main, "db", test_db)
+    monkeypatch.setattr(server_main, "engine", test_engine)
+    monkeypatch.setattr(server_main, "_workspaces", {})
+
+    try:
+        with TestClient(server_main.app) as client:
+            st = client.get("/api/v1/keys/sae-zurich/status?master_sae_id=sae-delhi")
+            assert st.status_code == 200
+            assert st.json()["key_size"] == 256
+
+            enc = client.post(
+                "/api/v1/keys/sae-zurich/enc_keys?master_sae_id=sae-delhi",
+                json={"number": 2, "size": 256, "transport_mode": "leo_satellite"},
+            )
+            assert enc.status_code == 200
+            keys = enc.json()["keys"]
+            assert len(keys) == 2
+
+            dec = client.post(
+                "/api/v1/keys/sae-delhi/dec_keys?slave_sae_id=sae-zurich",
+                json={"key_IDs": [{"key_ID": keys[0]["key_ID"]}]},
+            )
+            assert dec.status_code == 200
+            assert dec.json()["keys"][0]["key"] == keys[0]["key"]
+
+            # Unauthorized third-party SAE rejected with 403
+            unauth = client.post(
+                "/api/v1/keys/sae-delhi/dec_keys?slave_sae_id=sae-tokyo",
+                json={"key_IDs": [{"key_ID": keys[0]["key_ID"]}]},
+            )
+            assert unauth.status_code == 403
+
+            # Isolated sandbox workspace does not pollute default workspace
+            ws_headers = {"X-QEL-Workspace": "sandbox-alpha"}
+            add_res = client.post(
+                "/api/nodes",
+                headers=ws_headers,
+                json={"city": "London", "operator": "Arthur", "lat": 51.5, "lon": -0.12},
+            )
+            assert add_res.status_code == 201
+            snap_ws = client.get("/api/snapshot", headers=ws_headers).json()
+            snap_def = client.get("/api/snapshot").json()
+            assert snap_ws["workspace_id"] == "sandbox-alpha"
+            assert len(snap_ws["nodes"]) == 5
+            assert len(snap_def["nodes"]) == 4
+    finally:
+        test_db.close()
+        for ws_eng in list(server_main._workspaces.values()):
+            ws_eng.db.close()

@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { BarChart3, Download, Globe2, Plus, Trash2 } from 'lucide-react';
+import { withWorkspaceQuery } from '../lib/api';
 import { Bb84Session, ChshResult, HubNode, LabMetrics, TokenomicsSnapshot } from '../types';
 
 interface AnalyticsPanelProps {
@@ -73,7 +74,7 @@ export function AnalyticsPanel({
           </h2>
           <div className="flex items-center gap-1">
             <a
-              href="/api/export"
+              href={withWorkspaceQuery('/api/export')}
               download="qel-lab-report.json"
               className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9.5px] font-mono text-sky-200 flex items-center gap-1 transition-colors"
               title="Download full reproducible JSON lab report"
@@ -81,7 +82,7 @@ export function AnalyticsPanel({
               <Download size={10} /> JSON
             </a>
             <a
-              href="/api/export/chsh.csv"
+              href={withWorkspaceQuery('/api/export/chsh.csv')}
               download="qel-chsh-runs.csv"
               className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9.5px] font-mono text-emerald-200 flex items-center gap-1 transition-colors"
               title="Download CHSH experiment runs as CSV"
@@ -89,7 +90,7 @@ export function AnalyticsPanel({
               CHSH CSV
             </a>
             <a
-              href="/api/export/bb84.csv"
+              href={withWorkspaceQuery('/api/export/bb84.csv')}
               download="qel-bb84-sessions.csv"
               className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[9.5px] font-mono text-cyan-200 flex items-center gap-1 transition-colors"
               title="Download BB84 QKD sessions as CSV"
@@ -152,18 +153,22 @@ export function AnalyticsPanel({
             {tokenomics.utilization_pct.toFixed(2)}% of cap
           </span>
         </div>
-        <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px] tabular-nums">
+        <div className="grid grid-cols-4 gap-1.5 text-center font-mono text-[10px] tabular-nums">
           <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
             <div className="text-[8.5px] text-slate-500">CIRCULATING</div>
             <div className="text-cyan-200 font-bold">{tokenomics.circulating_chy.toFixed(0)}</div>
           </div>
+          <div className="rounded-lg bg-[#050810] border border-amber-500/25 py-1.5">
+            <div className="text-[8.5px] text-slate-500">ESCROWED</div>
+            <div className="text-amber-300 font-bold">{tokenomics.locked_escrow_chy.toFixed(0)}</div>
+          </div>
           <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
-            <div className="text-[8.5px] text-slate-500">WOVEN REWARD</div>
+            <div className="text-[8.5px] text-slate-500">WOVEN</div>
             <div className="text-emerald-300 font-bold">+{tokenomics.woven_rewards_chy.toFixed(1)}</div>
           </div>
           <div className="rounded-lg bg-[#050810] border border-slate-800 py-1.5">
-            <div className="text-[8.5px] text-slate-500">NEXT BLOCK</div>
-            <div className="text-amber-300 font-bold">{tokenomics.current_reward_chy.toFixed(2)}</div>
+            <div className="text-[8.5px] text-slate-500">NEXT BLK</div>
+            <div className="text-sky-300 font-bold">{tokenomics.current_reward_chy.toFixed(2)}</div>
           </div>
         </div>
         <svg viewBox="0 0 320 62" className="w-full h-auto block" role="img" aria-label="Chhaya weaving reward decay curve">

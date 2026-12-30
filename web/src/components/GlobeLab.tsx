@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Compass, FileText, Gem, Key, Pause, Play, ShieldAlert } from 'lucide-react';
+import { Compass, FileText, Gem, Key, Pause, Play, Satellite, ShieldAlert } from 'lucide-react';
 import { HubNode, QuantumAsset, QuantumChannel } from '../types';
 
 interface ProjectedHub {
@@ -36,7 +36,6 @@ function buildGraticule(radius: number): THREE.Group {
   const group = new THREE.Group();
   const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.14 });
 
-  // Latitude rings
   for (let lat = -60; lat <= 60; lat += 30) {
     const pts: THREE.Vector3[] = [];
     for (let lon = -180; lon <= 180; lon += 6) {
@@ -44,7 +43,6 @@ function buildGraticule(radius: number): THREE.Group {
     }
     group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
   }
-  // Longitude meridians
   for (let lon = -180; lon < 180; lon += 30) {
     const pts: THREE.Vector3[] = [];
     for (let lat = -90; lat <= 90; lat += 6) {
@@ -53,6 +51,34 @@ function buildGraticule(radius: number): THREE.Group {
     group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
   }
   return group;
+}
+
+function buildLeoSatelliteMesh(): THREE.Group {
+  const sat = new THREE.Group();
+  const bus = new THREE.Mesh(
+    new THREE.BoxGeometry(0.042, 0.032, 0.032),
+    new THREE.MeshBasicMaterial({ color: 0xe2e8f0 })
+  );
+  sat.add(bus);
+
+  const wingMat = new THREE.MeshBasicMaterial({
+    color: 0xa855f7,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const leftWing = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.006, 0.028), wingMat);
+  leftWing.position.set(-0.068, 0, 0);
+  const rightWing = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.006, 0.028), wingMat);
+  rightWing.position.set(0.068, 0, 0);
+  sat.add(leftWing);
+  sat.add(rightWing);
+
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(0.05, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.28 })
+  );
+  sat.add(halo);
+  return sat;
 }
 
 export function GlobeLab({
@@ -78,7 +104,9 @@ export function GlobeLab({
   const globeGroupRef = useRef<THREE.Group | null>(null);
   const arcsGroupRef = useRef<THREE.Group | null>(null);
   const hubMeshesRef = useRef<Map<string, THREE.Mesh>>(new Map());
-  const photonRefs = useRef<Array<{ mesh: THREE.Mesh; curve: THREE.QuadraticBezierCurve3; speed: number; offset: number }>>([]);
+  const photonRefs = useRef<
+    Array<{ mesh: THREE.Mesh; curve: THREE.QuadraticBezierCurve3; speed: number; offset: number }>
+  >([]);
 
   nodesRef.current = nodes;
   eveRef.current = eveMode;
@@ -102,7 +130,6 @@ export function GlobeLab({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
 
-    // Starfield
     const starBuf = new Float32Array(1800 * 3);
     for (let i = 0; i < 1800; i++) {
       starBuf[i * 3] = (Math.random() - 0.5) * 55;
@@ -123,7 +150,6 @@ export function GlobeLab({
     scene.add(globeGroup);
     globeGroupRef.current = globeGroup;
 
-    // Deep obsidian ocean core
     const earth = new THREE.Mesh(
       new THREE.SphereGeometry(1, 64, 64),
       new THREE.MeshPhongMaterial({
@@ -138,11 +164,9 @@ export function GlobeLab({
     );
     globeGroup.add(earth);
 
-    // Procedural lat/lon graticule
     const graticule = buildGraticule(1.008);
     globeGroup.add(graticule);
 
-    // Fresnel atmospheric rim shader
     const atmosphere = new THREE.Mesh(
       new THREE.SphereGeometry(1.09, 48, 48),
       new THREE.ShaderMaterial({
@@ -169,24 +193,35 @@ export function GlobeLab({
     );
     scene.add(atmosphere);
 
-    // Tilted orbital satellite rings
+    // Tilted LEO orbital plane + animated Micius-QEL-1 quantum satellite
+    const orbitPivot1 = new THREE.Group();
+    orbitPivot1.rotation.set(Math.PI / 2.35, 0.25, 0);
+    globeGroup.add(orbitPivot1);
+
     const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22 });
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.0035, 10, 128), ringMat);
-    ring1.rotation.set(Math.PI / 2.35, 0.25, 0);
-    globeGroup.add(ring1);
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.32, 0.0035, 10, 128), ringMat);
+    orbitPivot1.add(ring1);
+
+    const leoSat1 = buildLeoSatelliteMesh();
+    orbitPivot1.add(leoSat1);
+
+    const orbitPivot2 = new THREE.Group();
+    orbitPivot2.rotation.set(Math.PI / 2.1, -0.45, 0.2);
+    globeGroup.add(orbitPivot2);
 
     const ring2 = new THREE.Mesh(
-      new THREE.TorusGeometry(1.42, 0.0025, 10, 128),
-      new THREE.MeshBasicMaterial({ color: 0x818cf8, transparent: true, opacity: 0.16 })
+      new THREE.TorusGeometry(1.44, 0.0025, 10, 128),
+      new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.18 })
     );
-    ring2.rotation.set(Math.PI / 2.1, -0.45, 0.2);
-    globeGroup.add(ring2);
+    orbitPivot2.add(ring2);
+
+    const leoSat2 = buildLeoSatelliteMesh();
+    orbitPivot2.add(leoSat2);
 
     const arcsGroup = new THREE.Group();
     globeGroup.add(arcsGroup);
     arcsGroupRef.current = arcsGroup;
 
-    // Lighting
     scene.add(new THREE.AmbientLight(0x475569, 1.2));
     const sun = new THREE.DirectionalLight(0x7dd3fc, 1.6);
     sun.position.set(5, 4, 5);
@@ -269,7 +304,15 @@ export function GlobeLab({
       syncHubs();
       if (autoRotateRef.current && !dragging) globeGroup.rotation.y += 0.0011;
       stars.rotation.y += 0.00014;
-      ring1.rotation.z += 0.0008;
+
+      // Orbit Micius-class LEO quantum satellites along their orbital planes
+      const ang1 = t * 0.00065;
+      leoSat1.position.set(Math.cos(ang1) * 1.32, Math.sin(ang1) * 1.32, 0);
+      leoSat1.rotation.z = ang1 + Math.PI / 2;
+
+      const ang2 = -t * 0.00048 + 1.8;
+      leoSat2.position.set(Math.cos(ang2) * 1.44, Math.sin(ang2) * 1.44, 0);
+      leoSat2.rotation.z = ang2 + Math.PI / 2;
 
       const atmoMat = atmosphere.material as THREE.ShaderMaterial;
       atmoMat.uniforms.glowColor.value.setHex(eveRef.current ? 0xf43f5e : 0x38bdf8);
@@ -283,7 +326,6 @@ export function GlobeLab({
         }
       });
 
-      // Animate qubit photon packets along curved arcs
       for (const p of photonRefs.current) {
         const u = (t * p.speed + p.offset) % 1;
         p.curve.getPoint(u, p.mesh.position);
@@ -328,7 +370,7 @@ export function GlobeLab({
     };
   }, []);
 
-  // Build great-circle entanglement arcs + traveling photons
+  // Build great-circle fiber, BSM repeater swap, and high-altitude LEO satellite FSO arcs
   useEffect(() => {
     const group = arcsGroupRef.current;
     if (!group) return;
@@ -345,19 +387,28 @@ export function GlobeLab({
 
     const byId = new Map(nodes.map((n) => [n.id, n]));
 
-    // Draw glowing highlight arcs along active BSM repeater swap path
-    if (activeSwapPath.length >= 2) {
-      for (let i = 0; i < activeSwapPath.length - 1; i++) {
-        const s = byId.get(activeSwapPath[i]);
-        const r = byId.get(activeSwapPath[i + 1]);
+    // Draw active repeater or LEO satellite CHSH route highlight
+    const realSwapNodes = activeSwapPath.filter((id) => byId.has(id));
+    const isLeoSwap = activeSwapPath.some((id) => id.startsWith('leo-sat'));
+    if (realSwapNodes.length >= 2) {
+      for (let i = 0; i < realSwapNodes.length - 1; i++) {
+        const s = byId.get(realSwapNodes[i]);
+        const r = byId.get(realSwapNodes[i + 1]);
         if (!s || !r) continue;
         const start = latLonToVec3(s.lat, s.lon, 1.03);
         const end = latLonToVec3(r.lat, r.lon, 1.03);
-        const mid = start.clone().add(end).multiplyScalar(0.5).normalize().multiplyScalar(1.36);
+        const apexRadius = isLeoSwap ? 1.56 : 1.36;
+        const mid = start.clone().add(end).multiplyScalar(0.5);
+        if (mid.lengthSq() < 1e-4) mid.set(0, 1, 0);
+        mid.normalize().multiplyScalar(apexRadius);
         const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
         const swapLine = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(curve.getPoints(48)),
-          new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
+          new THREE.BufferGeometry().setFromPoints(curve.getPoints(56)),
+          new THREE.LineBasicMaterial({
+            color: isLeoSwap ? 0xc084fc : 0x22d3ee,
+            transparent: true,
+            opacity: 0.92,
+          })
         );
         group.add(swapLine);
       }
@@ -368,35 +419,43 @@ export function GlobeLab({
       const r = byId.get(ch.recipient_id);
       if (!s || !r) return;
 
+      const isLeo = ch.transport_mode === 'leo_satellite';
       const start = latLonToVec3(s.lat, s.lon, 1.025);
       const end = latLonToVec3(r.lat, r.lon, 1.025);
       const mid = start.clone().add(end).multiplyScalar(0.5);
-      mid.normalize().multiplyScalar(1.26 + (idx % 3) * 0.08);
+      if (mid.lengthSq() < 1e-4) mid.set(0, 1, 0);
+      mid.normalize().multiplyScalar(isLeo ? 1.52 + (idx % 2) * 0.06 : 1.26 + (idx % 3) * 0.08);
 
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-      const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(48));
+      const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(52));
       const color =
         ch.state === 'superposed'
-          ? 0xf59e0b
+          ? isLeo
+            ? 0xc084fc
+            : 0xf59e0b
           : ch.state === 'confirmed'
             ? 0x10b981
             : 0xf43f5e;
       const line = new THREE.Line(
         geo,
-        new THREE.LineBasicMaterial({ color, transparent: true, opacity: ch.state === 'superposed' ? 0.95 : 0.4 })
+        new THREE.LineBasicMaterial({
+          color,
+          transparent: true,
+          opacity: ch.state === 'superposed' ? 0.95 : 0.44,
+        })
       );
       group.add(line);
 
       if (ch.state === 'superposed') {
         const photon = new THREE.Mesh(
-          new THREE.SphereGeometry(0.018, 12, 12),
-          new THREE.MeshBasicMaterial({ color: 0xfde68a })
+          new THREE.SphereGeometry(0.019, 12, 12),
+          new THREE.MeshBasicMaterial({ color: isLeo ? 0xe9d5ff : 0xfde68a })
         );
         group.add(photon);
         photonRefs.current.push({
           mesh: photon,
           curve,
-          speed: 0.00045 + (idx % 3) * 0.00012,
+          speed: 0.00048 + (idx % 3) * 0.00012,
           offset: (idx * 0.37) % 1,
         });
       }
@@ -425,6 +484,7 @@ export function GlobeLab({
     assetsByNode.set(a.owner_node_id, arr);
   }
   const activeAsset = assets.find((a) => a.id === selectedAssetId) ?? null;
+  const leoChannelsCount = channels.filter((c) => c.transport_mode === 'leo_satellite').length;
 
   const resetCamera = () => {
     if (globeGroupRef.current) {
@@ -436,12 +496,10 @@ export function GlobeLab({
 
   return (
     <div ref={wrapRef} className="relative flex-1 min-h-[380px] overflow-hidden lab-bg select-none">
-      {/* Subtle viewfinder ring overlay */}
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
         <div className="w-[74vmin] max-w-[520px] aspect-square rounded-full border border-slate-500/[0.08]" />
       </div>
 
-      {/* Corner reticles */}
       <span className="pointer-events-none absolute top-3 left-3 w-3 h-3 border-t border-l border-cyan-400/35" />
       <span className="pointer-events-none absolute top-3 right-3 w-3 h-3 border-t border-r border-cyan-400/35" />
 
@@ -528,15 +586,15 @@ export function GlobeLab({
         );
       })}
 
-      {/* Refined top-left telemetry & legend */}
+      {/* Top-left telemetry & LEO constellation legend */}
       <div className="pointer-events-none absolute top-4 left-4 flex flex-col gap-2">
-        <div className="glass-pill rounded-lg px-2.5 py-1.5 flex items-center gap-3 text-[10px] font-mono text-slate-300">
+        <div className="glass-pill rounded-lg px-2.5 py-1.5 flex flex-wrap items-center gap-2.5 text-[10px] font-mono text-slate-300">
           <span>
             <strong className="text-slate-100">{nodes.length}</strong> hubs
           </span>
           <span className="h-3 w-px bg-slate-700/80" />
-          <span>
-            <strong className="text-slate-100">{(nodes.length * (nodes.length - 1)) / 2}</strong> links
+          <span className="flex items-center gap-1 text-purple-300">
+            <Satellite size={11} /> 2 LEO FSO ({leoChannelsCount} beam{leoChannelsCount === 1 ? '' : 's'})
           </span>
           <span className="h-3 w-px bg-slate-700/80" />
           <span className="flex items-center gap-1">
@@ -578,7 +636,7 @@ export function GlobeLab({
         </button>
       </div>
 
-      {/* Hub balance dock */}
+      {/* Hub balance & escrow dock */}
       <div className="absolute bottom-3.5 left-3.5 right-3.5 flex flex-col gap-2 pointer-events-none">
         {activeAsset && (
           <div className="pointer-events-auto self-center px-3.5 py-1.5 rounded-full glass-panel border-amber-400/50 text-[11px] font-mono text-amber-200 flex items-center gap-2.5">
@@ -616,7 +674,13 @@ export function GlobeLab({
                 </div>
                 <div className="text-right font-mono tabular-nums shrink-0">
                   <div className="text-xs font-bold text-cyan-200">{n.balance.toFixed(0)}</div>
-                  <div className="text-[8px] text-slate-500 uppercase tracking-wider">CHY</div>
+                  <div className="text-[8px] text-slate-500 uppercase tracking-wider">
+                    {n.locked_balance > 0 ? (
+                      <span className="text-amber-300/90">{n.locked_balance.toFixed(0)} lock</span>
+                    ) : (
+                      'CHY'
+                    )}
+                  </div>
                 </div>
               </div>
             );
