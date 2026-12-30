@@ -552,6 +552,133 @@ def _binary_entropy(x: float) -> float:
     return -x * math.log2(x) - (1.0 - x) * math.log2(1.0 - x)
 
 
+# ---------------------------------------------------------------------------
+# Decoy-State BB84 (weak + vacuum decoy) with Photon-Number-Splitting attack model
+# Detector / channel parameters follow the GYS experiment used in
+# Ma, Qi, Zhao & Lo, Phys. Rev. A 72, 012326 (2005).
+# ---------------------------------------------------------------------------
+GYS_DETECTOR_EFF = 0.045
+GYS_DARK_YIELD = 1.7e-6
+GYS_MISALIGNMENT = 0.033
+EC_INEFFICIENCY = 1.16
+
+
+def _p_multi(k: float) -> float:
+    """Probability a Poissonian pulse of mean photon number k carries >= 2 photons."""
+    return 1.0 - math.exp(-k) * (1.0 + k)
+
+
+def analyze_decoy_state_bb84(
+    link_loss_db: float,
+    mu: float = 0.5,
+    nu: float = 0.1,
+    pns_attack: bool = False,
+    pulse_rate_hz: float = 1.0e9,
+) -> dict[str, float | bool | str]:
+    """Estimate asymptotic secure key rate with and without decoy states.
+
+    Honest channel: gain Q_k = Y0 + 1 - exp(-eta*k), error gain E_k*Q_k = Y0/2 + e_d(1 - exp(-eta*k)).
+
+    PNS attack: Eve blocks every single-photon pulse, keeps one photon from each
+    multi-photon pulse and forwards the rest losslessly, tuning the forwarded
+    fraction c so Bob's *signal* gain matches an honest channel. Single-photon
+    yield drops to Y0, but decoy pulses (lower multi-photon fraction) now see a
+    disproportionately small gain, which the decoy estimator exposes.
+    """
+    loss = max(0.0, float(link_loss_db))
+    mu = max(0.05, min(1.0, float(mu)))
+    nu = max(0.01, min(mu * 0.8, float(nu)))
+    y0 = GYS_DARK_YIELD
+    ed = GYS_MISALIGNMENT
+    eta = GYS_DETECTOR_EFF * (10.0 ** (-loss / 10.0))
+
+    def honest_gain(k: float) -> float:
+        return y0 + 1.0 - math.exp(-eta * k)
+
+    def honest_err_gain(k: float) -> float:
+        return 0.5 * y0 + ed * (1.0 - math.exp(-eta * k))
+
+    q_nu_expected = honest_gain(nu)
+    if pns_attack:
+        c = min(1.0, (honest_gain(mu) - y0) / _p_multi(mu))
+        q_mu = y0 + c * _p_multi(mu)
+        q_nu = y0 + c * _p_multi(nu)
+        eq_mu = 0.5 * y0 + ed * c * _p_multi(mu)
+        eq_nu = 0.5 * y0 + ed * c * _p_multi(nu)
+    else:
+        q_mu, q_nu = honest_gain(mu), q_nu_expected
+        eq_mu, eq_nu = honest_err_gain(mu), honest_err_gain(nu)
+
+    e_mu = eq_mu / q_mu if q_mu > 0 else 0.5
+    sift = 0.5
+
+    # Weak + vacuum decoy lower bound on single-photon yield & upper bound on its error
+    y1_lower = (mu / (mu * nu - nu * nu)) * (
+        q_nu * math.exp(nu)
+        - q_mu * math.exp(mu) * (nu * nu) / (mu * mu)
+        - ((mu * mu - nu * nu) / (mu * mu)) * y0
+    )
+    y1_lower = max(0.0, y1_lower)
+    if y1_lower > 0:
+        e1_upper = min(0.5, max(0.0, (eq_nu * math.exp(nu) - 0.5 * y0) / (y1_lower * nu)))
+    else:
+        e1_upper = 0.5
+    q1_lower = y1_lower * mu * math.exp(-mu)
+    rate_decoy = max(
+        0.0,
+        sift * (-q_mu * EC_INEFFICIENCY * _binary_entropy(e_mu) + q1_lower * (1.0 - _binary_entropy(e1_upper))),
+    )
+
+    # GLLP without decoys: pessimistically assume every multi-photon detection is insecure
+    q1_gllp = q_mu - _p_multi(mu)
+    if q1_gllp > 0:
+        e1_gllp = min(0.5, eq_mu / q1_gllp)
+        rate_gllp = max(
+            0.0,
+            sift * (-q_mu * EC_INEFFICIENCY * _binary_entropy(e_mu) + q1_gllp * (1.0 - _binary_entropy(e1_gllp))),
+        )
+    else:
+        rate_gllp = 0.0
+
+    decoy_ratio_observed = q_nu / q_mu if q_mu > 0 else 0.0
+    decoy_ratio_expected = q_nu_expected / honest_gain(mu)
+    ratio_deviation = (
+        abs(decoy_ratio_observed - decoy_ratio_expected) / decoy_ratio_expected if decoy_ratio_expected > 0 else 0.0
+    )
+    pns_detected = pns_attack and (rate_decoy <= 0.0 or ratio_deviation > 0.25)
+
+    if pns_detected:
+        verdict = "PNS attack exposed: decoy gain ratio deviates and single-photon yield bound collapses — abort."
+    elif rate_decoy > 0 and rate_gllp <= 0:
+        verdict = "Decoy states rescue the link: positive key where no-decoy GLLP gives zero."
+    elif rate_decoy > 0:
+        verdict = "Secure key rate positive with decoy-state estimation."
+    else:
+        verdict = "Loss too high: no secure key possible on this link (try LEO satellite or repeaters)."
+
+    return {
+        "link_loss_db": round(loss, 2),
+        "channel_transmittance": eta,
+        "mu": mu,
+        "nu": nu,
+        "pns_attack": pns_attack,
+        "signal_gain": q_mu,
+        "signal_qber": round(e_mu, 5),
+        "y1_lower": y1_lower,
+        "e1_upper": round(e1_upper, 5),
+        "q1_lower": q1_lower,
+        "key_rate_per_pulse_decoy": rate_decoy,
+        "key_rate_per_pulse_gllp": rate_gllp,
+        "secure_bps_decoy": round(rate_decoy * pulse_rate_hz, 3),
+        "secure_bps_gllp": round(rate_gllp * pulse_rate_hz, 3),
+        "pulse_rate_hz": pulse_rate_hz,
+        "decoy_ratio_observed": round(decoy_ratio_observed, 5),
+        "decoy_ratio_expected": round(decoy_ratio_expected, 5),
+        "pns_detected": pns_detected,
+        "verdict": verdict,
+    }
+
+
 def simulate_e91_qkd(
     num_pairs: int = 240,
     depolarizing_p: float = 0.0,

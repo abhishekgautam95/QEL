@@ -345,6 +345,77 @@ class E91Request(BaseModel):
     transport_mode: TransportMode = "leo_satellite"
 
 
+class DecoyAnalysisRequest(BaseModel):
+    sender_id: str = "delhi"
+    recipient_id: str = "san-francisco"
+    transport_mode: TransportMode = "leo_satellite"
+    mu: float = Field(default=0.5, ge=0.05, le=1.0)
+    nu: float = Field(default=0.1, ge=0.01, le=0.8)
+    pns_attack: bool = False
+
+
+class DecoyAnalysisResponse(BaseModel):
+    sender_id: str
+    recipient_id: str
+    transport_mode: TransportMode
+    distance_km: float
+    link_loss_db: float
+    channel_transmittance: float
+    mu: float
+    nu: float
+    pns_attack: bool
+    signal_gain: float
+    signal_qber: float
+    y1_lower: float
+    e1_upper: float
+    q1_lower: float
+    key_rate_per_pulse_decoy: float
+    key_rate_per_pulse_gllp: float
+    secure_bps_decoy: float
+    secure_bps_gllp: float
+    pulse_rate_hz: float
+    decoy_ratio_observed: float
+    decoy_ratio_expected: float
+    pns_detected: bool
+    verdict: str
+
+
+class HybridKeyRequest(BaseModel):
+    transport_mode: TransportMode = "leo_satellite"
+    pqc_shared_secret_hex: str | None = Field(default=None, min_length=32, max_length=256, pattern=r"^[0-9a-fA-F]+$")
+
+
+class HybridKeyResponse(BaseModel):
+    key_ID: str
+    hybrid_key: str
+    combiner: str
+    qkd_component_fingerprint: str
+    pqc_component_source: Literal["client-supplied", "simulated-placeholder"]
+    pqc_component_fingerprint: str
+
+
+class CorridorBenchmarkRow(BaseModel):
+    corridor: str
+    transport_mode: TransportMode
+    distance_km: float
+    depolarizing_p: float
+    link_loss_db: float
+    mean_s: float
+    std_s: float
+    certified_fraction: float
+    decoy_secure_bps: float
+
+
+class CorridorBenchmarkResponse(BaseModel):
+    trials: int
+    shots_per_setting: int
+    classical_bound: float
+    tsirelson_bound: float
+    rows: list[CorridorBenchmarkRow]
+    recommended: dict[str, TransportMode]
+    summary: dict[str, dict[str, float | int]]
+
+
 class WeatherOracleResponse(BaseModel):
     node_id: str
     city: str

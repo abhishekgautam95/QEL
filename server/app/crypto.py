@@ -35,6 +35,37 @@ def compute_qkd_hmac(key_material_hex: str, payload: dict[str, Any]) -> str:
     return hmac.new(key_bytes, msg_bytes, hashlib.sha256).hexdigest()[:32]
 
 
+def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int = 32) -> bytes:
+    """RFC 5869 HKDF with SHA-256."""
+    prk = hmac.new(salt or b"\x00" * 32, ikm, hashlib.sha256).digest()
+    okm = b""
+    block = b""
+    counter = 1
+    while len(okm) < length:
+        block = hmac.new(prk, block + info + bytes([counter]), hashlib.sha256).digest()
+        okm += block
+        counter += 1
+    return okm[:length]
+
+
+def hybrid_combine_keys(qkd_key: bytes, pqc_secret: bytes, context: str) -> bytes:
+    """Concatenation combiner for a QKD key and a post-quantum KEM shared secret.
+
+    Modeled on the CatKDF construction in ETSI TS 103 744: both secrets are
+    length-prefixed, concatenated and fed to HKDF-SHA256 with a context-bound
+    salt, so the output stays secret as long as *either* input remains secret.
+    (Illustrative implementation; not a certified TS 103 744 module.)
+    """
+
+    def lp(b: bytes) -> bytes:
+        return len(b).to_bytes(2, "big") + b
+
+    ikm = lp(qkd_key) + lp(pqc_secret)
+    salt = hashlib.sha256(f"QEL-HYBRID-SALT:{context}".encode("utf-8")).digest()
+    info = b"QEL-HYBRID-CatKDF-v1:" + context.encode("utf-8")
+    return hkdf_sha256(ikm, salt, info, 32)
+
+
 def compute_merkle_root(leaf_hashes: list[str]) -> str:
     """Compute binary SHA-256 Merkle root (empty list hashes to GENESIS_EMPTY_MERKLE)."""
     if not leaf_hashes:
