@@ -120,7 +120,7 @@ app = FastAPI(
         "3D Quantum Network Digital Twin, E91 Device-Independent & BB84 QKD, ETSI GS QKD 014 KMS, "
         "Winternitz WOTS+-SHA256 PQC-BFT quorum ledger, and PQC-signed satellite weather covenants."
     ),
-    version="3.4.0",
+    version="3.5.0",
     lifespan=lifespan,
 )
 
@@ -146,7 +146,7 @@ async def _emit(eng: QELLabEngine, event_type: str, extra: dict | None = None) -
 def health() -> dict[str, str | int | list[str]]:
     return {
         "status": "ok",
-        "version": "3.4.0",
+        "version": "3.5.0",
         "pow_difficulty": cfg.pow_difficulty,
         "standards": [
             "ETSI-GS-QKD-014",
@@ -169,7 +169,7 @@ def export_report(request: Request) -> JSONResponse:
     snap = eng.snapshot()
     payload = {
         "schema": "qel-lab-report/v1",
-        "version": "3.2.0",
+        "version": "3.5.0",
         "workspace_id": eng.workspace_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "audit": eng.audit_chain().model_dump(),

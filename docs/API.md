@@ -41,7 +41,7 @@ Verifies a 67-element `WOTS+-SHA256` signature array against `message` and `publ
 
 ## Health, Snapshots & Reproducible Exports
 
-- `GET /api/health` — Server status, version (`3.2.0`), PoW difficulty, and supported cryptographic standards.
+- `GET /api/health` — Server status, version (`3.5.0`), PoW difficulty, and supported cryptographic standards.
 - `GET /api/snapshot` — Full `LabSnapshot` including `workspace_id`, `nodes` (with `locked_balance`), `channels`, `blocks`, `bb84_sessions`, `chsh_runs`, `covenants`, `links` (fiber, repeater & LEO satellite metrics), `tokenomics`, `events`, and `metrics`.
 - `GET /api/export` — Reproducible JSON audit + snapshot bundle (`qel-lab-report.json`).
 - `GET /api/export/chsh.csv` & `GET /api/export/bb84.csv` — Empirical CSV telemetry exports.
@@ -72,3 +72,16 @@ Simulates Eve disturbing an active channel, unlocking sender escrow and keeping 
 - `POST /api/covenants` & `POST /api/covenants/resolve` — Creates bilateral-escrowed parametric Quantum Covenants and collapses them against oracle readings.
 - `POST /api/blocks/mine`, `GET /api/chain/audit`, `GET /api/chain/proof/{tx_id}`, `POST /api/chain/tamper-test` — Mines pending leaves, audits chain hashes, generates binary Merkle proofs, and runs non-destructive `+9999 CHY` tamper detection.
 - `GET /api/network/links`, `POST /api/nodes`, `DELETE /api/nodes/{node_id}` — Inspects pairwise link budgets and manages up to 12 global hubs.
+
+---
+
+## v3.5 Additions: Decoy-State BB84, Hybrid CatKDF & Corridor Benchmarks
+
+### `POST /api/qkd/decoy-analysis` — `200 OK`
+Weak + vacuum decoy-state BB84 secure key-rate estimator using GYS detector parameters (`μ` signal, `ν` weak decoy, optional `pns_attack` photon-number-splitting simulation). Returns `y1_lower`, `e1_upper`, `secure_bps_decoy` vs. no-decoy `secure_bps_gllp`, decoy ratio check, `pns_detected`, and a verdict string.
+
+### `POST /api/v1/keys/{slave_sae_id}/hybrid_key` — `200 OK`
+Draws a fresh 256-bit ETSI GS QKD 014 key and mixes it with a PQC KEM shared secret (`pqc_shared_secret_hex` if client-supplied, or a simulated 32-byte placeholder) via an HKDF-SHA256 CatKDF combiner inspired by ETSI TS 103 744. Returns `key_ID`, base64 `hybrid_key`, `combiner`, `qkd_component_fingerprint`, `pqc_component_source`, and `pqc_component_fingerprint`.
+
+### `GET /api/benchmark/corridors` — `200 OK`
+Pure-computation Monte-Carlo benchmark (`trials` 3–50, `shots_per_setting` 50–1000) running finite-shot CHSH certification and decoy-state BB84 across all hub pairs and transport modes (`direct_fiber`, `repeater_mesh`, `leo_satellite`). Returns per-corridor rows, recommended transport per corridor, and mode summaries.
