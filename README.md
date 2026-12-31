@@ -7,7 +7,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-WebGL-000000?logo=three.js&logoColor=white)
 
-**QEL (`v3.5`)** is a full-stack **3D Quantum Network Digital Twin, ETSI GS QKD 014 Key Management Control Plane, and Post-Quantum Verifiable Settlement Ledger**. It combines pure-Python 2-qubit Bell-state, Horodecki CHSH, and BB84 QKD physics across **Direct Fiber, Dijkstra BSM Repeaters, and 550 km LEO Quantum Satellites** with **Winternitz WOTS+-SHA256** post-quantum signatures, **WebAuthn** hardware enclave binding, atomic escrow accounting, and multi-tenant sandboxes.
+**QEL (`v3.6`)** is a full-stack **3D Quantum Network Digital Twin, ETSI GS QKD 014 Key Management Control Plane, and Post-Quantum Verifiable Settlement Ledger**. It combines pure-Python 2-qubit Bell-state, Horodecki CHSH, and BB84 QKD physics across **Direct Fiber, Dijkstra BSM Repeaters, and 550 km LEO Quantum Satellites** with **Winternitz WOTS+-SHA256** post-quantum signatures, **WebAuthn** hardware enclave binding, atomic escrow accounting, and multi-tenant sandboxes.
 
 > **Simulation Notice:** Quantum statevectors, optical attenuation, LEO free-space downlinks, and BB84 pulses are simulated classically in software for network architecture planning, ETSI API integration testing, and R&D prototyping. Winternitz WOTS+-SHA256 post-quantum signatures, HMAC-SHA256 tags, and SHA-256 Merkle proofs are executed with real cryptographic primitives.
 

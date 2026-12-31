@@ -41,7 +41,7 @@ Verifies a 67-element `WOTS+-SHA256` signature array against `message` and `publ
 
 ## Health, Snapshots & Reproducible Exports
 
-- `GET /api/health` — Server status, version (`3.5.0`), PoW difficulty, and supported cryptographic standards.
+- `GET /api/health` — Server status, version (`3.6.0`), PoW difficulty, and supported cryptographic standards.
 - `GET /api/snapshot` — Full `LabSnapshot` including `workspace_id`, `nodes` (with `locked_balance`), `channels`, `blocks`, `bb84_sessions`, `chsh_runs`, `covenants`, `links` (fiber, repeater & LEO satellite metrics), `tokenomics`, `events`, and `metrics`.
 - `GET /api/export` — Reproducible JSON audit + snapshot bundle (`qel-lab-report.json`).
 - `GET /api/export/chsh.csv` & `GET /api/export/bb84.csv` — Empirical CSV telemetry exports.

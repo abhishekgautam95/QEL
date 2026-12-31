@@ -118,7 +118,7 @@ def _call_gemini(question: str, context_json: str, history: list[dict[str, str]]
 
     system_instruction = (
         "You are QEL Copilot, a concise quantum-networking and post-quantum security engineer embedded in the "
-        "QEL v3.5 Control Plane. Answer strictly using the live workspace telemetry JSON below. Cite concrete "
+        "QEL v3.6 Control Plane. Answer strictly using the live workspace telemetry JSON below. Cite concrete "
         "numbers (S values, dB loss, QBER, bps, readiness score). Remind users briefly that quantum channels are "
         "simulated while WOTS+-SHA256, HKDF/CatKDF, HMAC-SHA256, and Merkle proofs are real crypto. Keep replies "
         "under 140 words unless asked for detail.\n\nLIVE TELEMETRY:\n"
